@@ -8,7 +8,7 @@
         <item name="android:colorAccent">#2E7DFF</item>
     </style>
 
-    <style name="Dash.RowTitle">
+    <style name="Dash.RowTitle" parent="">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">4dp</item>
@@ -16,7 +16,7 @@
         <item name="android:textSize">18sp</item>
     </style>
 
-    <style name="Dash.Row">
+    <style name="Dash.Row" parent="">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:clipChildren">false</item>
@@ -25,7 +25,7 @@
         <item name="android:paddingBottom">10dp</item>
     </style>
 
-    <style name="Dash.LoginField">
+    <style name="Dash.LoginField" parent="">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">8dp</item>
