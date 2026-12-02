@@ -187,7 +187,7 @@ else
   big_ms=$(stat_of duracao_ms)
   big_peak_kb=$(stat_of pico_pss_kb)
   big_s=$((${big_ms:-0} / 1000))
-  annotate notice "Smoke: lista grande" "Arquivo .gz de $((big_bytes / 1024)) KB. $stats_line"
+  big_report="Arquivo .gz de $((big_bytes / 1024)) KB. $stats_line"
   if [ "$big_canais" != "$BIG_CANAIS" ]; then
     annotate error "Smoke: lista grande" "Esperava $BIG_CANAIS canais e importou ${big_canais:-nenhum}"
     status=1
@@ -220,12 +220,17 @@ if [ "$(grep -c "first_frame_ms" "$OUT/logcat-grande.txt")" -lt 1 ]; then
   annotate warning "Smoke: lista grande (vídeo)" "Nenhum canal mostrou vídeo depois da importação grande"
 fi
 
-big_summary=$(grep -A 12 "App Summary" "$OUT/meminfo-grande.txt")
-[ -n "$big_summary" ] && annotate notice "Smoke: meminfo depois da lista grande" "$big_summary"
+# O GitHub só mostra 10 anotações "notice" por etapa: tudo da lista grande vai num aviso só.
+big_summary=$(grep -E "Java Heap|Native Heap|TOTAL:" "$OUT/meminfo-grande.txt" | head -5)
 big_probe=$(grep "DashSpike" "$OUT/logcat-grande.txt" | tail -1)
-[ -n "$big_probe" ] && annotate notice "Smoke: sonda (lista grande)" "$big_probe"
 # Tamanho do banco (só funciona se a build permitir run-as).
 big_db=$(adb shell run-as "$PKG" ls -l databases 2>/dev/null | grep -E "\.db" | tr -d '\r')
-[ -n "$big_db" ] && annotate notice "Smoke: banco (lista grande)" "$big_db"
+if [ -n "${big_report:-}" ]; then
+  annotate notice "Smoke: lista grande" "$big_report
+Memória depois da importação:
+$big_summary
+$big_probe
+Banco: $big_db"
+fi
 
 exit $status
