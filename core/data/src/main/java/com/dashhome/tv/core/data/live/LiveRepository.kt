@@ -86,7 +86,8 @@ class LiveRepository(
         url: String,
         validators: M3uClient.Validators?,
         onProgress: (Int) -> Unit = {},
-    ): M3uSyncResult = importM3u(onProgress) { onBatch ->
+        onPhase: (String) -> Unit = {},
+    ): M3uSyncResult = importM3u(onProgress, onPhase) { onBatch ->
         m3u.stream(url, validators, onBatch = onBatch)
     }
 
@@ -95,13 +96,23 @@ class LiveRepository(
      * Quem chama fecha [source].
      * @throws M3uException com mensagem para o usuário.
      */
-    suspend fun syncM3uFile(source: BufferedSource, onProgress: (Int) -> Unit = {}): M3uSyncResult =
-        importM3u(onProgress) { onBatch -> m3u.streamFrom(source, onBatch = onBatch) }
+    suspend fun syncM3uFile(
+        source: BufferedSource,
+        onProgress: (Int) -> Unit = {},
+        onPhase: (String) -> Unit = {},
+    ): M3uSyncResult =
+        importM3u(onProgress, onPhase) { onBatch -> m3u.streamFrom(source, onBatch = onBatch) }
 
+    /**
+     * @param onPhase só para diagnóstico: avisa a etapa atual ("ler" = baixar, ler e gravar na
+     *   tabela temporária; "trocar" = publicar a lista nova; "fim").
+     */
     private suspend fun importM3u(
         onProgress: (Int) -> Unit,
+        onPhase: (String) -> Unit,
         fetch: suspend (onBatch: suspend (List<M3uEntry>) -> Unit) -> M3uClient.Result,
     ): M3uSyncResult {
+        onPhase(PHASE_READ)
         dao.clearStaging()
         // Só os nomes dos grupos ficam em memória (poucas centenas), na ordem em que aparecem.
         val groups = LinkedHashSet<String>()
@@ -164,7 +175,9 @@ class LiveRepository(
                 }
                 val categoryRows = groups.mapIndexed { index, name -> CategoryEntity(name, name, index) }
                     .let { if (uncategorized) it + CategoryEntity(UNCATEGORIZED_ID, "Outros", Int.MAX_VALUE) else it }
+                onPhase(PHASE_PUBLISH)
                 dao.publishStaging(categoryRows)
+                onPhase(PHASE_DONE)
                 return M3uSyncResult.Done(
                     channels = dao.channelCount(),
                     vodSkipped = result.vod,
@@ -211,5 +224,8 @@ class LiveRepository(
     companion object {
         const val UNCATEGORIZED_ID = "__outros__"
         const val MAX_CHANNELS_PER_ROW = 2000
+        const val PHASE_READ = "ler"
+        const val PHASE_PUBLISH = "trocar"
+        const val PHASE_DONE = "fim"
     }
 }

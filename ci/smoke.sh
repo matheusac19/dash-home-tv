@@ -223,14 +223,15 @@ fi
 # O GitHub só mostra 10 anotações "notice" por etapa: tudo da lista grande vai num aviso só.
 big_summary=$(grep -E "Java Heap|Native Heap|TOTAL:" "$OUT/meminfo-grande.txt" | head -5)
 big_probe=$(grep "DashSpike" "$OUT/logcat-grande.txt" | tail -1)
-# Tamanho do banco (só funciona se a build permitir run-as).
-big_db=$(adb shell run-as "$PKG" ls -l databases 2>/dev/null | grep -E "\.db" | tr -d '\r')
+# Linha do tempo da importação (MB de PSS/Java/nativo e a etapa): mostra onde está o pico.
+big_timeline=$(grep -o "import_timeline.*" "$OUT/logcat-grande.txt" | tail -1 | sed 's/ | /\n/g')
 if [ -n "${big_report:-}" ]; then
   annotate notice "Smoke: lista grande" "$big_report
+Linha do tempo (PSS/Java/nativo em MB):
+$big_timeline
 Memória depois da importação:
 $big_summary
-$big_probe
-Banco: $big_db"
+$big_probe"
 fi
 
 exit $status

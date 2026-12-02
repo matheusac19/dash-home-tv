@@ -109,7 +109,9 @@ class SourceImporter(private val context: Context, private val container: AppCon
             val result = withContext(Dispatchers.IO) {
                 val input = context.contentResolver.openInputStream(uri)
                     ?: throw IOException("sem acesso ao arquivo")
-                input.source().buffer().use { src -> live.syncM3uFile(src) { onStatus(progress(it)) } }
+                input.source().buffer().use { src ->
+                    live.syncM3uFile(src, onProgress = { onStatus(progress(it)) }, onPhase = onPhase)
+                }
             }
             when (result) {
                 LiveRepository.M3uSyncResult.NotModified -> Outcome.NotModified
@@ -153,7 +155,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
                 // Só pede "mudou?" ao servidor se já há canais; senão baixa tudo.
                 val validators = if (live.hasChannels()) accounts.m3uValidators else null
                 try {
-                    when (val r = live.syncM3u(source.url, validators) { onStatus(progress(it)) }) {
+                    when (val r = live.syncM3u(source.url, validators, { onStatus(progress(it)) }, onPhase)) {
                         LiveRepository.M3uSyncResult.NotModified -> Outcome.NotModified
                         is LiveRepository.M3uSyncResult.Done -> {
                             accounts.updateM3u(r.epgUrl, r.validators)
@@ -184,7 +186,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
     private suspend fun importM3u(url: String, onStatus: (String) -> Unit): Outcome {
         onStatus(context.getString(R.string.login_downloading_list))
         return try {
-            when (val r = live.syncM3u(url, validators = null) { onStatus(progress(it)) }) {
+            when (val r = live.syncM3u(url, null, { onStatus(progress(it)) }, onPhase)) {
                 // Sem validadores o servidor não tem como responder 304; tratado só por completude.
                 LiveRepository.M3uSyncResult.NotModified -> Outcome.NotModified
                 is LiveRepository.M3uSyncResult.Done -> {
@@ -210,7 +212,8 @@ class SourceImporter(private val context: Context, private val container: AppCon
     private suspend fun tracked(block: suspend () -> Outcome): Outcome {
         if (!BuildConfig.DIAGNOSTICS) return block()
         val startedAt = SystemClock.elapsedRealtime()
-        val peak = PeakPss()
+        phase = "inicio"
+        val peak = PeakPss(startedAt) { phase }
         peak.sample()
         val outcome = coroutineScope {
             val sampler = launch(Dispatchers.Default) {
@@ -243,26 +246,50 @@ class SourceImporter(private val context: Context, private val container: AppCon
                     "duracao_ms=${stats.durationMs} pico_pss_kb=${stats.peakPssKb} " +
                     "pico_java_kb=${stats.peakJavaKb} pico_nativo_kb=${stats.peakNativeKb}",
             )
+            // Linha do tempo (MB: PSS/Java/nativo e a etapa), para achar onde está o pico.
+            Log.i(TAG, "import_timeline ${peak.timeline()}")
         }
         return outcome
     }
 
-    /** A amostra de maior PSS vista durante a importação, com a parte que era Java e nativa. */
-    private class PeakPss {
+    /** Etapa atual da importação (só diagnóstico), avisada pelo repositório. */
+    @Volatile
+    private var phase = "-"
+    private val onPhase: (String) -> Unit = { phase = it }
+
+    /** Amostras de memória da importação: o pico (com a parte Java e nativa) e a linha do tempo. */
+    private class PeakPss(private val startedAt: Long, private val currentPhase: () -> String) {
         data class Snapshot(val totalKb: Int, val javaKb: Int, val nativeKb: Int)
 
         private var best = Snapshot(0, 0, 0)
+        private val samples = ArrayList<String>()
 
         @Synchronized
         fun sample() {
             val info = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
-            if (info.totalPss > best.totalKb) {
-                best = Snapshot(info.totalPss, info.stat("summary.java-heap"), info.stat("summary.native-heap"))
+            val now = Snapshot(info.totalPss, info.stat("summary.java-heap"), info.stat("summary.native-heap"))
+            if (now.totalKb > best.totalKb) best = now
+            if (samples.size < MAX_SAMPLES) {
+                val t = (SystemClock.elapsedRealtime() - startedAt) / 100 / 10.0
+                samples += "${t}s ${now.totalKb / 1024}/${now.javaKb / 1024}/${now.nativeKb / 1024} ${currentPhase()}"
             }
+        }
+
+        /** No máximo [TIMELINE_POINTS] pontos, espaçados por igual (e sempre o pico). */
+        @Synchronized
+        fun timeline(): String {
+            val step = maxOf(1, (samples.size + TIMELINE_POINTS - 1) / TIMELINE_POINTS)
+            return samples.filterIndexed { i, _ -> i % step == 0 || i == samples.lastIndex }.joinToString(" | ") +
+                " || pico ${best.totalKb / 1024}/${best.javaKb / 1024}/${best.nativeKb / 1024}"
         }
 
         @Synchronized
         fun snapshot(): Snapshot = best
+
+        private companion object {
+            const val MAX_SAMPLES = 2_000
+            const val TIMELINE_POINTS = 40
+        }
 
         private fun Debug.MemoryInfo.stat(key: String): Int = getMemoryStat(key)?.toIntOrNull() ?: -1
     }
