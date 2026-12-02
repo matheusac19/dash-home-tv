@@ -70,7 +70,7 @@ class M3uParser(private val source: BufferedSource) {
     }
 
     internal companion object {
-        private const val BOM = "﻿"
+        private const val BOM = "\uFEFF"
         private val ATTR = Regex("""([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"""")
         private val VOD_EXTENSIONS =
             setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "m4v", "webm", "mpg", "mpeg")

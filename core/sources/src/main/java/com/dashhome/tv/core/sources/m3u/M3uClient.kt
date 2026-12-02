@@ -117,7 +117,7 @@ class M3uClient(private val http: OkHttpClient) {
                 )
             }
             if (head.startsWith(GZIP)) throw M3uException("Listas compactadas (.gz) ainda não são suportadas.")
-            val text = head.utf8().removePrefix("﻿").trimStart()
+            val text = head.utf8().removePrefix("\uFEFF").trimStart()
             when {
                 text.isEmpty() -> throw M3uException("A lista está vazia.")
                 text.startsWith("#EXTM3U", ignoreCase = true) ||

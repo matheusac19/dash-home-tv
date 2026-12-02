@@ -44,7 +44,7 @@ class M3uParserTest {
     @Test
     fun `BOM, CRLF, diretivas e EXTGRP`() {
         val (entries, _) = parse(
-            "﻿#EXTM3U\r\n" +
+            "\uFEFF#EXTM3U\r\n" +
                 "#EXTINF:-1,Sem Grupo\r\n" +
                 "#EXTGRP:Esportes\r\n" +
                 "#EXTVLCOPT:http-user-agent=Teste\r\n" +
