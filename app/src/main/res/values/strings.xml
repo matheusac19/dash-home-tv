@@ -3,15 +3,16 @@
     <string name="app_name">Dash Home TV</string>
 
     <!-- Login -->
-    <string name="login_subtitle">Entre com a sua conta Xtream Codes</string>
-    <string name="login_server_hint">Servidor (ex.: http://servidor:8080)</string>
-    <string name="login_user_hint">Usuário</string>
-    <string name="login_password_hint">Senha</string>
+    <string name="login_subtitle">Cole o link da sua lista M3U ou entre com uma conta Xtream</string>
+    <string name="login_server_hint">Link da lista M3U ou servidor Xtream</string>
+    <string name="login_user_hint">Usuário (só Xtream)</string>
+    <string name="login_password_hint">Senha (só Xtream)</string>
     <string name="login_submit">Entrar</string>
-    <string name="login_note">Dica: dá para colar no campo Servidor o link da lista M3U do Xtream (get.php?username=…&amp;password=…). Usuário e senha são lidos dele.</string>
+    <string name="login_note">Lista M3U: cole o link e deixe usuário e senha em branco. Links get.php?username=…&amp;password=… são reconhecidos como Xtream. O app não vem com listas: ele toca só o que você cadastrar.</string>
     <string name="login_checking">Verificando a conta…</string>
     <string name="login_downloading">Conta OK. Baixando a lista de canais…</string>
-    <string name="login_downloading_count">Baixando canais… %1$d</string>
+    <string name="login_downloading_list">Baixando a lista…</string>
+    <string name="login_downloading_count">Lendo canais… %1$d</string>
     <string name="login_invalid">Usuário ou senha incorretos.</string>
     <string name="login_expired">A conta está expirada.</string>
     <string name="login_inactive">A conta não está ativa (%1$s).</string>
@@ -22,13 +23,16 @@
     <string name="row_channels">Canais</string>
     <string name="action_refresh">Atualizar lista</string>
     <string name="action_refresh_hint">Baixar os canais de novo</string>
-    <string name="action_logout">Sair da conta</string>
-    <string name="action_logout_hint">Apaga a conta deste aparelho</string>
+    <string name="action_logout">Trocar de lista</string>
+    <string name="action_logout_hint">Apaga a conta ou a lista deste aparelho</string>
     <string name="channel_number">Canal %1$d</string>
     <string name="status_no_channels">Nenhum canal. Use “Atualizar lista”.</string>
     <string name="status_syncing">Atualizando a lista…</string>
-    <string name="status_syncing_count">Atualizando… %1$d canais</string>
     <string name="status_synced">Lista atualizada: %1$d canais</string>
+    <string name="status_synced_vod">Lista atualizada: %1$d canais (%2$d filmes/séries ficam para o catálogo, numa próxima fase)</string>
+    <string name="status_not_modified">A lista não mudou desde a última atualização.</string>
+    <string name="status_no_source">Nenhuma lista cadastrada.</string>
+    <string name="status_importing">Importando a lista de teste…</string>
     <string name="status_channel_failed">Canal indisponível (%1$s)</string>
     <string name="first_frame">1º frame: %1$d ms</string>
 </resources>

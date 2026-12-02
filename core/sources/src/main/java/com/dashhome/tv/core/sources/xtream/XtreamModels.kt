@@ -32,4 +32,5 @@ sealed interface XtreamAuthResult {
 }
 
 /** Erro de comunicação com o servidor Xtream, com mensagem para o usuário. */
-class XtreamException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class XtreamException(message: String, cause: Throwable? = null) :
+    com.dashhome.tv.core.sources.SourceException(message, cause)

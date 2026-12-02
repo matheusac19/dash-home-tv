@@ -8,6 +8,7 @@ import com.dashhome.tv.core.data.live.LiveRepository
 import com.dashhome.tv.core.player.Media3Logging
 import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.CredentialStore
+import com.dashhome.tv.core.sources.m3u.M3uClient
 import com.dashhome.tv.core.sources.xtream.XtreamClient
 import java.util.concurrent.TimeUnit
 import okhttp3.Interceptor
@@ -16,7 +17,7 @@ import okhttp3.OkHttpClient
 /** DI manual: um único container, criado sob demanda, sem custo de startup. */
 class AppContainer(app: Application) {
 
-    /** Um cliente HTTP para tudo (API Xtream e streams): um pool de conexões só. */
+    /** Um cliente HTTP para tudo (API Xtream, listas e streams): um pool de conexões só. */
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -32,7 +33,9 @@ class AppContainer(app: Application) {
     val player by lazy { PlayerManager(app, httpClient) }
     val accounts by lazy { AccountRepository(app, CredentialStore(app)) }
     val xtream by lazy { XtreamClient(httpClient) }
-    val live by lazy { LiveRepository(DashDatabase.create(app).liveDao(), xtream) }
+    val m3u by lazy { M3uClient(httpClient) }
+    val live by lazy { LiveRepository(DashDatabase.create(app).liveDao(), xtream, m3u) }
+    val importer by lazy { SourceImporter(app, this) }
 
     private companion object {
         val USER_AGENT = "DashHomeTV/${BuildConfig.VERSION_NAME} (Android TV)"

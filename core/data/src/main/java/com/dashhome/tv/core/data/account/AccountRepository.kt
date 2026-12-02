@@ -2,29 +2,55 @@ package com.dashhome.tv.core.data.account
 
 import android.content.Context
 import com.dashhome.tv.core.security.CredentialStore
+import com.dashhome.tv.core.sources.m3u.M3uClient
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamAccountInfo
 import org.json.JSONObject
 
 /**
- * Conta do usuário e preferências ligadas a ela.
- * - Credenciais: cifradas no [CredentialStore].
- * - Dados não sensíveis (último canal, formatos, data da sincronização): SharedPreferences comuns.
+ * Fonte de canais do usuário (conta Xtream ou link de lista M3U) e preferências ligadas a ela.
+ * - Credenciais e links (que costumam levar usuário e senha): cifrados no [CredentialStore].
+ * - Dados não sensíveis (último canal, formatos, data da sincronização, ETag): SharedPreferences comuns.
  */
 class AccountRepository(context: Context, private val credentials: CredentialStore) {
+
+    /** De onde vêm os canais. Só uma fonte por vez. */
+    sealed interface Source {
+        data class Xtream(val account: XtreamAccount) : Source
+
+        /** O link fica fora do toString: pode conter usuário e senha. */
+        class M3u(val url: String, val epgUrl: String?) : Source {
+            override fun toString(): String = "M3u(url=***)"
+        }
+    }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     @Volatile
-    private var cached: XtreamAccount? = null
+    private var cachedXtream: XtreamAccount? = null
 
+    @Volatile
+    private var cachedM3u: Source.M3u? = null
+
+    fun source(): Source? = account()?.let { Source.Xtream(it) } ?: m3u()
+
+    /** Conta Xtream, se a fonte atual for Xtream. */
     fun account(): XtreamAccount? {
-        cached?.let { return it }
+        cachedXtream?.let { return it }
         val json = credentials.get(KEY_ACCOUNT) ?: return null
         return runCatching {
             val o = JSONObject(json)
             XtreamAccount.restore(o.getString("server"), o.getString("user"), o.getString("pass"))
-        }.getOrNull().also { cached = it }
+        }.getOrNull().also { cachedXtream = it }
+    }
+
+    private fun m3u(): Source.M3u? {
+        cachedM3u?.let { return it }
+        val json = credentials.get(KEY_M3U) ?: return null
+        return runCatching {
+            val o = JSONObject(json)
+            Source.M3u(o.getString("url"), o.optString("epg").ifEmpty { null })
+        }.getOrNull().also { cachedM3u = it }
     }
 
     fun save(account: XtreamAccount, info: XtreamAccountInfo) {
@@ -34,21 +60,61 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
             .put("pass", account.password)
             .toString()
         credentials.put(KEY_ACCOUNT, json)
-        cached = account
+        credentials.put(KEY_M3U, null)
+        cachedXtream = account
+        cachedM3u = null
         prefs.edit()
+            .clear()
             .putString(KEY_FORMATS, info.allowedOutputFormats.joinToString(","))
-            .remove(KEY_LAST_CHANNEL)
             .apply()
     }
 
+    /** Salva a lista M3U importada com sucesso. Troca qualquer fonte anterior. */
+    fun saveM3u(url: String, epgUrl: String?, validators: M3uClient.Validators) {
+        val json = JSONObject().put("url", url).apply { if (epgUrl != null) put("epg", epgUrl) }.toString()
+        credentials.put(KEY_M3U, json)
+        credentials.put(KEY_ACCOUNT, null)
+        cachedM3u = Source.M3u(url, epgUrl)
+        cachedXtream = null
+        prefs.edit().clear().apply()
+        m3uValidators = validators
+    }
+
+    /** Depois de "Atualizar lista": guarda os novos validadores e o guia indicado pela lista. */
+    fun updateM3u(epgUrl: String?, validators: M3uClient.Validators) {
+        val current = m3u() ?: return
+        if (epgUrl != current.epgUrl) {
+            val json = JSONObject().put("url", current.url).apply { if (epgUrl != null) put("epg", epgUrl) }
+            credentials.put(KEY_M3U, json.toString())
+            cachedM3u = Source.M3u(current.url, epgUrl)
+        }
+        m3uValidators = validators
+    }
+
+    /** ETag / Last-Modified da última importação. Não são sensíveis. */
+    var m3uValidators: M3uClient.Validators?
+        get() {
+            val etag = prefs.getString(KEY_ETAG, null)
+            val modified = prefs.getString(KEY_LAST_MODIFIED, null)
+            return if (etag == null && modified == null) null else M3uClient.Validators(etag, modified)
+        }
+        private set(value) {
+            prefs.edit()
+                .putString(KEY_ETAG, value?.etag)
+                .putString(KEY_LAST_MODIFIED, value?.lastModified)
+                .apply()
+        }
+
     fun logout() {
         credentials.put(KEY_ACCOUNT, null)
-        cached = null
+        credentials.put(KEY_M3U, null)
+        cachedXtream = null
+        cachedM3u = null
         prefs.edit().clear().apply()
     }
 
     /**
-     * Extensões de stream a tentar, em ordem. TS primeiro (menor latência no live);
+     * Extensões de stream a tentar no Xtream, em ordem. TS primeiro (menor latência no live);
      * HLS como alternativa se o TS falhar ou não for permitido.
      */
     fun liveExtensions(): List<String> {
@@ -74,8 +140,11 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
     private companion object {
         const val PREFS = "dash_account"
         const val KEY_ACCOUNT = "xtream_account"
+        const val KEY_M3U = "m3u_source"
         const val KEY_FORMATS = "allowed_formats"
         const val KEY_LAST_CHANNEL = "last_channel"
         const val KEY_LAST_SYNC = "last_sync"
+        const val KEY_ETAG = "m3u_etag"
+        const val KEY_LAST_MODIFIED = "m3u_last_modified"
     }
 }

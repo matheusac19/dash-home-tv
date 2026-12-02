@@ -13,8 +13,9 @@ data class CategoryEntity(
 )
 
 /**
- * Canal ao vivo. A URL do stream NÃO é guardada: ela contém usuário e senha
- * e é montada na hora de tocar, a partir da conta cifrada.
+ * Canal ao vivo.
+ * - Xtream: a URL NÃO é guardada; ela contém usuário e senha e é montada na hora de tocar.
+ * - Lista M3U: as URLs ficam em [ChannelSourceEntity] (não há como remontá-las).
  */
 @Entity(
     tableName = "channel",
@@ -45,4 +46,26 @@ data class ChannelStagingEntity(
     val number: Int?,
     val position: Int,
     val hasArchive: Boolean,
+)
+
+/**
+ * Fonte de um canal vindo de lista M3U. Um canal pode ter várias (FHD, HD, SD...):
+ * o player tenta na ordem de [quality] e depois de [seq] (ordem na lista).
+ *
+ * A URL fica no banco privado do app (sem backup, ver data_extraction_rules) e nunca vai para log.
+ */
+@Entity(tableName = "channel_source", primaryKeys = ["channelId", "url"])
+data class ChannelSourceEntity(
+    val channelId: Long,
+    val url: String,
+    val quality: Int,
+    val seq: Int,
+)
+
+@Entity(tableName = "channel_source_staging", primaryKeys = ["channelId", "url"])
+data class ChannelSourceStagingEntity(
+    val channelId: Long,
+    val url: String,
+    val quality: Int,
+    val seq: Int,
 )

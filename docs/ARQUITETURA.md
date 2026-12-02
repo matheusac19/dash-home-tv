@@ -90,6 +90,8 @@ Fluxo de sincronização:
 4. A sincronização é incremental: troca atômica por fonte (tabela de staging, depois swap) para não deixar a UI com o catálogo pela metade.
 
 ### 6.2 M3U (alternativa)
+> Implementado na Fase 1.5 para canais ao vivo (`M3uParser`, `ChannelNames`). As URLs de lista M3U ficam no banco privado; ver a decisão em [FASE1.5.md](FASE1.5.md).
+
 - Parser linha a linha; atributos do `pvr.iptvsimple` quando existirem (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, `tvg-chno`).
 - **`NameHeuristics`** para listas sem tags: extrai qualidade (FHD/HD/SD/4K/H.265) do nome, normaliza o nome base e agrupa variantes como fontes do mesmo canal. Classifica VOD/série por padrão (`S01E01`, `T1E1` etc.) e infere grupo quando faltar `group-title`.
 
@@ -141,6 +143,6 @@ Fluxo de sincronização:
 | **3. VOD + Continuar assistindo** | Sync em streaming de filmes/séries, fileiras, detalhes, player VOD, histórico | Import de catálogo grande sem crescimento de heap fora do orçamento; live→VOD→live 50× sem falha |
 | **4. Busca** | FTS em canais, filmes e séries | Resultado em < ~100 ms por tecla no device-alvo |
 | **5. EPG** | `get_short_epg` sob demanda + XMLTV opcional | Import de XMLTV grande dentro do orçamento; "agora/próximo" correto |
-| **6. M3U** | Parser + heurísticas de nome | Lista de > 50 mil entradas e > 10 MB importada com memória estável |
+| **6. M3U** | Parser + heurísticas de nome. **Adiantada como Fase 1.5** ([FASE1.5.md](FASE1.5.md)): canais ao vivo por link. Fica para cá a parte de VOD/séries da lista | Lista de > 50 mil entradas e > 10 MB importada com memória estável |
 
 Em todas as fases: Baseline Profile atualizado, R8 ligado no release e verificação de que nenhum log contém URL ou credencial.

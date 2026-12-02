@@ -1,21 +1,18 @@
 package com.dashhome.tv.core.sources.xtream
 
+import com.dashhome.tv.core.sources.await
+import com.dashhome.tv.core.sources.networkMessage
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Cliente da API Xtream Codes (`player_api.php`).
@@ -89,29 +86,4 @@ class XtreamClient(private val http: OkHttpClient) {
         // A leitura do corpo é bloqueante: fica no dispatcher de IO.
         return withContext(Dispatchers.IO) { response.use { block(it) } }
     }
-
-    private fun networkMessage(e: IOException): String = when (e) {
-        is java.net.UnknownHostException -> "Servidor não encontrado. Confira o endereço."
-        is java.net.SocketTimeoutException -> "O servidor demorou demais para responder."
-        is java.net.ConnectException -> "Não foi possível conectar ao servidor."
-        is javax.net.ssl.SSLException -> "Falha na conexão segura (HTTPS) com o servidor."
-        else -> "Falha de rede ao falar com o servidor."
-    }
-}
-
-/** Executa a chamada sem bloquear a coroutine; cancelar a coroutine cancela a chamada HTTP. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
-    enqueue(
-        object : Callback {
-            override fun onResponse(call: Call, response: Response) {
-                // Se a coroutine já foi cancelada, fecha a resposta para não vazar a conexão.
-                cont.resume(response) { response.close() }
-            }
-
-            override fun onFailure(call: Call, e: IOException) {
-                if (!cont.isCancelled) cont.resumeWithException(e)
-            }
-        },
-    )
-    cont.invokeOnCancellation { runCatching { cancel() } }
 }

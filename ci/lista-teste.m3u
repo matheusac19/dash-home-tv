@@ -1,0 +1,19 @@
+#EXTM3U x-tvg-url="http://guia-de-teste.invalid/guia.xml"
+#EXTINF:-1 tvg-id="teste.bbb" tvg-chno="1" group-title="Testes",Big Buck Bunny HD
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-chno="2" group-title="Testes",Fallback FHD
+http://canal-quebrado.invalid/fallback.m3u8
+#EXTINF:-1 group-title="Testes",Fallback SD
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
+#EXTINF:-1 tvg-chno="3" group-title="Testes",Akamai Ao Vivo
+https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8
+#EXTINF:-1 tvg-chno="4" group-title="Testes",Canal Quebrado
+http://canal-quebrado.invalid/sem-fonte.m3u8
+#EXTINF:-1 tvg-chno="5" group-title="Testes",Cabecalho Kodi
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8|User-Agent=Teste&Referer=http://exemplo.invalid/
+#EXTINF:-1 group-title="Testes, com vírgula",Tears of Steel
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+#EXTINF:-1 group-title="Testes, com vírgula",Apple fMP4
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
+#EXTINF:-1 group-title="Filmes",Filme de teste (ignorado por enquanto)
+https://test-streams.mux.dev/x36xhzz/filme.mp4

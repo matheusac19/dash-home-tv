@@ -9,14 +9,14 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
-import com.dashhome.tv.core.sources.xtream.XtreamAccount
-import com.dashhome.tv.core.sources.xtream.XtreamAuthResult
-import com.dashhome.tv.core.sources.xtream.XtreamException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** Cadastro da conta Xtream: valida no servidor, salva cifrada e baixa a lista de canais. */
+/**
+ * Cadastro da fonte: link de lista M3U (só o link) ou conta Xtream (servidor + usuário + senha,
+ * ou o link get.php). Valida, baixa os canais e salva a fonte cifrada.
+ */
 class LoginActivity : Activity() {
 
     private val container get() = (application as DashApplication).container
@@ -58,50 +58,26 @@ class LoginActivity : Activity() {
     private fun login() {
         if (!submit.isEnabled) return
         hideKeyboard()
-
-        val account = try {
-            XtreamAccount.fromInput(server.text.toString(), user.text.toString(), password.text.toString())
-        } catch (e: IllegalArgumentException) {
-            status.text = e.message
-            return
-        }
-
         setBusy(true)
-        status.setText(R.string.login_checking)
         scope.launch {
-            when (val result = container.xtream.authenticate(account)) {
-                is XtreamAuthResult.Success -> {
-                    container.accounts.save(account, result.info)
-                    downloadChannelsAndOpen(account)
-                }
-                XtreamAuthResult.InvalidCredentials -> fail(getString(R.string.login_invalid))
-                is XtreamAuthResult.Inactive -> fail(
-                    if (result.status.equals("Expired", ignoreCase = true)) {
-                        getString(R.string.login_expired)
-                    } else {
-                        getString(R.string.login_inactive, result.status)
-                    },
-                )
-                is XtreamAuthResult.Failure -> fail(result.message)
+            val outcome = container.importer.importLink(
+                link = server.text.toString(),
+                user = user.text.toString(),
+                password = password.text.toString(),
+            ) { message -> runOnUiThread { status.text = message } }
+            when (outcome) {
+                is SourceImporter.Outcome.Imported, SourceImporter.Outcome.NotModified -> openHome()
+                is SourceImporter.Outcome.Error -> fail(outcome.message)
             }
         }
     }
 
-    private suspend fun downloadChannelsAndOpen(account: XtreamAccount) {
-        status.setText(R.string.login_downloading)
-        try {
-            container.live.sync(account) { count ->
-                runOnUiThread { status.text = getString(R.string.login_downloading_count, count) }
-            }
-            container.accounts.lastSyncAtMillis = System.currentTimeMillis()
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-            )
-            finish()
-        } catch (e: XtreamException) {
-            fail(getString(R.string.login_sync_failed, e.message))
-        }
+    private fun openHome() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
     }
 
     private fun fail(message: String) {

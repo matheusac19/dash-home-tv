@@ -1,18 +1,36 @@
 package com.dashhome.tv.core.data.live
 
+import com.dashhome.tv.core.sources.m3u.ChannelNames
+import com.dashhome.tv.core.sources.m3u.M3uClient
+import com.dashhome.tv.core.sources.m3u.M3uException
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamClient
 
 /**
- * Canais ao vivo: sincroniza do Xtream para o banco local e responde à UI.
- * A UI só lê do banco; a rede entra apenas em [sync].
+ * Canais ao vivo: sincroniza do Xtream ou de uma lista M3U para o banco local e responde à UI.
+ * A UI só lê do banco; a rede entra apenas em [sync] e [syncM3u].
  */
 class LiveRepository(
     private val dao: LiveDao,
     private val client: XtreamClient,
+    private val m3u: M3uClient,
 ) {
 
     data class SyncResult(val categories: Int, val channels: Int)
+
+    sealed interface M3uSyncResult {
+        /** A lista não mudou desde a última importação; nada foi alterado. */
+        data object NotModified : M3uSyncResult
+
+        data class Done(
+            /** Canais depois de juntar as versões (FHD/HD/SD) do mesmo canal. */
+            val channels: Int,
+            /** Entradas de filme/série ignoradas por enquanto. */
+            val vodSkipped: Int,
+            val epgUrl: String?,
+            val validators: M3uClient.Validators,
+        ) : M3uSyncResult
+    }
 
     /**
      * Baixa categorias e canais. Os canais chegam em streaming e vão em lotes para a tabela
@@ -53,6 +71,88 @@ class LiveRepository(
         dao.publishStaging(categoryRows)
         return SyncResult(categories = categoryRows.size, channels = total)
     }
+
+    /**
+     * Importa uma lista M3U. As versões do mesmo canal no mesmo grupo ("ESPN FHD", "ESPN HD")
+     * viram um canal com várias fontes; a junção é feita pelo SQLite (id estável + INSERT OR IGNORE).
+     *
+     * @param validators da última importação, para o servidor responder 304 se nada mudou.
+     * @throws M3uException com mensagem para o usuário.
+     */
+    suspend fun syncM3u(
+        url: String,
+        validators: M3uClient.Validators?,
+        onProgress: (Int) -> Unit = {},
+    ): M3uSyncResult {
+        dao.clearStaging()
+        // Só os nomes dos grupos ficam em memória (poucas centenas), na ordem em que aparecem.
+        val groups = LinkedHashSet<String>()
+        var uncategorized = false
+        var read = 0
+
+        val result = try {
+            m3u.stream(url, validators) { batch ->
+                val channels = ArrayList<ChannelStagingEntity>(batch.size)
+                val sources = ArrayList<ChannelSourceStagingEntity>(batch.size)
+                for (entry in batch) {
+                    val group = entry.group
+                    if (group != null) groups += group else uncategorized = true
+                    val categoryId = group ?: UNCATEGORIZED_ID
+                    val name = ChannelNames.parse(entry.name)
+                    val id = ChannelNames.stableId(categoryId, name.key)
+                    channels += ChannelStagingEntity(
+                        streamId = id,
+                        name = name.displayName,
+                        categoryId = categoryId,
+                        iconUrl = entry.logo,
+                        epgChannelId = entry.tvgId,
+                        number = entry.number,
+                        position = read,
+                        hasArchive = false,
+                    )
+                    sources += ChannelSourceStagingEntity(id, entry.url, name.quality, read)
+                    read++
+                }
+                dao.insertM3uBatch(channels, sources)
+                onProgress(read)
+            }
+        } catch (e: Exception) {
+            dao.clearStaging()
+            throw e
+        }
+
+        when (result) {
+            M3uClient.Result.NotModified -> {
+                dao.clearStaging()
+                return M3uSyncResult.NotModified
+            }
+            is M3uClient.Result.Done -> {
+                if (result.live == 0) {
+                    dao.clearStaging()
+                    throw M3uException(
+                        if (result.vod > 0) {
+                            "A lista só tem filmes e séries (${result.vod} itens). " +
+                                "O catálogo de filmes chega numa próxima fase."
+                        } else {
+                            "A lista não tem nenhum canal compatível."
+                        },
+                    )
+                }
+                val categoryRows = groups.mapIndexed { index, name -> CategoryEntity(name, name, index) }
+                    .let { if (uncategorized) it + CategoryEntity(UNCATEGORIZED_ID, "Outros", Int.MAX_VALUE) else it }
+                dao.publishStaging(categoryRows)
+                return M3uSyncResult.Done(
+                    channels = dao.channelCount(),
+                    vodSkipped = result.vod,
+                    epgUrl = result.epgUrl,
+                    validators = result.validators,
+                )
+            }
+        }
+    }
+
+    /** URLs de um canal de lista M3U, na ordem de preferência. */
+    suspend fun sourceUrls(channelId: Long): List<String> = dao.sourceUrls(channelId)
 
     suspend fun categories(): List<CategoryEntity> = dao.categoriesWithChannels()
 

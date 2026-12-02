@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -12,10 +13,13 @@
         android:required="false" />
 
     <!-- usesCleartextTraffic: muitos servidores IPTV só servem HTTP.
-         allowBackup=false: credenciais (Fase 1) não podem ir para backups. -->
+         allowBackup=false + dataExtractionRules: credenciais e URLs de listas não vão
+         para backups nem para transferência entre aparelhos. -->
     <application
         android:name=".DashApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="31"
         android:banner="@drawable/banner"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"

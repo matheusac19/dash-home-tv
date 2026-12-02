@@ -5,7 +5,8 @@
 set -u
 
 PKG=com.dashhome.tv
-WAIT_S=45
+ZAP_WAIT_S=12
+WAIT_S=$((30 + 4 * ZAP_WAIT_S))
 OUT=smoke-out
 mkdir -p "$OUT"
 
@@ -37,7 +38,7 @@ adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start-login.txt" 2>&1
 sleep 15
 adb logcat -d > "$OUT/logcat-login.txt" 2>&1
 login_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-login.txt" | head -45)
-focus=$(adb shell dumpsys window | grep -m 1 "mCurrentFocus" | tr -d '')
+focus=$(adb shell dumpsys window | grep -m 1 "mCurrentFocus" | tr -d '\r')
 if [ -n "$login_crash" ]; then
   annotate error "Smoke: login (crash)" "$login_crash"
   status=1
@@ -46,17 +47,28 @@ else
 fi
 adb shell am force-stop "$PKG"
 
-# 2) Stream de diagnóstico (só builds debug/medicao): mede player e memória.
-TEST_URL="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+# 2) Lista M3U de teste (só builds debug/medicao): importa, toca e troca de canal.
+#    A lista é servida pelo próprio runner; o emulador enxerga o host em 10.0.2.2.
+python3 -m http.server 8765 --bind 127.0.0.1 --directory ci > "$OUT/http.txt" 2>&1 &
+HTTP_PID=$!
+trap 'kill $HTTP_PID 2>/dev/null' EXIT
+sleep 2
+LIST_URL="http://10.0.2.2:8765/lista-teste.m3u"
+
 adb logcat -c
-adb shell am start -W -n "$PKG/.MainActivity" --es stream_url "$TEST_URL" > "$OUT/am-start.txt" 2>&1
-sleep "$WAIT_S"
+adb shell am start -W -n "$PKG/.MainActivity" --es m3u_url "$LIST_URL" > "$OUT/am-start.txt" 2>&1
+sleep 30
+
+# Troca de canal: Big Buck Bunny -> Fallback (1ª fonte quebrada) -> Akamai -> Canal Quebrado -> Cabeçalho Kodi
+for i in 1 2 3 4; do
+  adb shell input keyevent KEYCODE_CHANNEL_UP
+  sleep "$ZAP_WAIT_S"
+done
 
 adb logcat -d > "$OUT/logcat.txt" 2>&1
 adb shell dumpsys meminfo "$PKG" > "$OUT/meminfo.txt" 2>&1 || true
 adb exec-out screencap -p > "$OUT/tela.png" 2>/dev/null || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
-
 
 crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat.txt" | head -45)
 if [ -n "$crash" ]; then
@@ -77,7 +89,30 @@ summary=$(grep -A 12 "App Summary" "$OUT/meminfo.txt")
 probe=$(grep "DashSpike" "$OUT/logcat.txt" | tail -1)
 [ -n "$probe" ] && annotate notice "Smoke: sonda" "$probe"
 
-player=$(grep -E "DashPlayer|DashCrash|first_frame" "$OUT/logcat.txt" | tail -12)
+import_line=$(grep "m3u_import" "$OUT/logcat.txt" | tail -1)
+if [ -n "$import_line" ]; then
+  annotate notice "Smoke: importação M3U" "$import_line"
+else
+  annotate error "Smoke: importação M3U" "A lista de teste não foi importada. $(grep -E "DashImport|DashMain" "$OUT/logcat.txt" | tail -5)"
+  status=1
+fi
+
+frames=$(grep -c "first_frame_ms" "$OUT/logcat.txt")
+if [ "$frames" -ge 3 ]; then
+  annotate notice "Smoke: 1º frame" "$frames canais mostraram vídeo:
+$(grep -o "first_frame_ms=.*" "$OUT/logcat.txt")"
+else
+  annotate error "Smoke: 1º frame" "Só $frames canais mostraram vídeo (esperado >= 3)"
+  status=1
+fi
+
+if grep -q "fonte alternativa" "$OUT/logcat.txt"; then
+  annotate notice "Smoke: fallback" "A 1ª fonte quebrada foi trocada pela próxima versão do canal"
+else
+  annotate warning "Smoke: fallback" "Não houve troca de fonte no canal Fallback"
+fi
+
+player=$(grep -E "DashPlayer|DashCrash" "$OUT/logcat.txt" | tail -15)
 [ -n "$player" ] && annotate notice "Smoke: player" "$player"
 
 exit $status

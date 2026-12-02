@@ -13,11 +13,11 @@ import android.widget.TextView
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
 import androidx.recyclerview.widget.RecyclerView
+import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.CategoryEntity
 import com.dashhome.tv.core.data.live.ChannelEntity
 import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.UrlRedactor
-import com.dashhome.tv.core.sources.xtream.XtreamException
 import com.dashhome.tv.core.ui.CardAdapter
 import com.dashhome.tv.core.ui.CardItem
 import kotlinx.coroutines.Job
@@ -26,7 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Fase 1: live do Xtream em tela cheia + duas fileiras (categorias → canais) por cima.
+ * Fase 1/1.5: live (Xtream ou lista M3U) em tela cheia + duas fileiras (categorias → canais) por cima.
  *
  * Controle remoto:
  * - Overlay escondido: ↑/↓ e CH+/CH- trocam de canal; OK/←/→ mostram o overlay.
@@ -58,10 +58,14 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private var pendingCategoryId: String? = null
     private var shownCategoryId: String? = null
     private var zapJob: Job? = null
+    private var playJob: Job? = null
     private var syncJob: Job? = null
 
     /** Só nas builds de diagnóstico: toca uma URL passada por intent (smoke test do CI). */
     private var diagnosticUrl: String? = null
+
+    /** Só nas builds de diagnóstico: importando uma lista passada por intent (smoke test do CI). */
+    private var importing = false
 
     private val loadPendingCategory = Runnable { pendingCategoryId?.let(::showChannelsOf) }
     private val hideBanner = Runnable { banner.visibility = View.GONE }
@@ -71,7 +75,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
         super.onCreate(savedInstanceState)
 
         diagnosticUrl = intent.diagnosticUrl()
-        if (container.accounts.account() == null && diagnosticUrl == null) {
+        val importUrl = intent.diagnosticImportUrl()
+        if (container.accounts.source() == null && diagnosticUrl == null && importUrl == null) {
             openLogin()
             return
         }
@@ -103,7 +108,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
         player.listener = this
         setUpDiagnostics()
-        scope.launch { loadCategories() }
+        if (importUrl != null) importForDiagnostics(importUrl) else scope.launch { loadCategories() }
     }
 
     override fun onStart() {
@@ -116,6 +121,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         when {
             url != null -> player.playLive(url)
             currentChannel != null -> player.resume()
+            importing -> Unit // começa a tocar quando a importação terminar
             else -> scope.launch { startInitialChannel() }
         }
     }
@@ -164,12 +170,29 @@ class MainActivity : Activity(), PlayerManager.Listener {
     }
 
     private fun play(channel: ChannelEntity) {
-        val account = container.accounts.account() ?: return openLogin()
-        val urls = container.accounts.liveExtensions().map { account.liveStreamUrl(channel.streamId, it) }
         currentChannel = channel
         container.accounts.lastChannelId = channel.streamId
-        player.playLive(urls)
         showBanner(channel)
+        playJob?.cancel()
+        playJob = scope.launch {
+            val urls = when (val source = container.accounts.source()) {
+                // Xtream: URLs montadas agora, com a conta cifrada; nunca ficam no banco.
+                is AccountRepository.Source.Xtream -> container.accounts.liveExtensions()
+                    .map { source.account.liveStreamUrl(channel.streamId, it) }
+                // Lista M3U: versões do canal (FHD, HD, SD...) na ordem de preferência.
+                is AccountRepository.Source.M3u -> container.live.sourceUrls(channel.streamId)
+                null -> {
+                    openLogin()
+                    return@launch
+                }
+            }
+            if (currentChannel?.streamId != channel.streamId) return@launch // já trocou de novo
+            if (urls.isEmpty()) {
+                showStatus(getString(R.string.status_channel_failed, "sem fonte"), autoHide = true)
+            } else {
+                player.playLive(urls)
+            }
+        }
     }
 
     private fun zap(forward: Boolean) {
@@ -255,22 +278,33 @@ class MainActivity : Activity(), PlayerManager.Listener {
     }
 
     private fun refreshList() {
-        val account = container.accounts.account() ?: return openLogin()
+        if (container.accounts.source() == null) return openLogin()
         if (syncJob?.isActive == true) return
         showStatus(getString(R.string.status_syncing), autoHide = false)
         syncJob = scope.launch {
-            try {
-                val result = container.live.sync(account) { count ->
-                    runOnUiThread { showStatus(getString(R.string.status_syncing_count, count), autoHide = false) }
+            val outcome = container.importer.refresh { message ->
+                runOnUiThread { showStatus(message, autoHide = false) }
+            }
+            when (outcome) {
+                is SourceImporter.Outcome.Imported -> {
+                    shownCategoryId = null
+                    loadCategories()
+                    showImported(outcome)
                 }
-                container.accounts.lastSyncAtMillis = System.currentTimeMillis()
-                shownCategoryId = null
-                loadCategories()
-                showStatus(getString(R.string.status_synced, result.channels), autoHide = true)
-            } catch (e: XtreamException) {
-                showStatus(e.message.orEmpty(), autoHide = true)
+                SourceImporter.Outcome.NotModified ->
+                    showStatus(getString(R.string.status_not_modified), autoHide = true)
+                is SourceImporter.Outcome.Error -> showStatus(outcome.message, autoHide = true)
             }
         }
+    }
+
+    private fun showImported(outcome: SourceImporter.Outcome.Imported) {
+        val text = if (outcome.vodSkipped > 0) {
+            getString(R.string.status_synced_vod, outcome.channels, outcome.vodSkipped)
+        } else {
+            getString(R.string.status_synced, outcome.channels)
+        }
+        showStatus(text, autoHide = true)
     }
 
     private fun logout() {
@@ -360,6 +394,35 @@ class MainActivity : Activity(), PlayerManager.Listener {
         }
     }
 
+    /**
+     * Smoke test do CI: importa a lista de teste sem passar pela tela de login
+     * (o adb não consegue digitar nela de forma confiável).
+     */
+    private fun importForDiagnostics(url: String) {
+        importing = true
+        showStatus(getString(R.string.status_importing), autoHide = false)
+        syncJob = scope.launch {
+            val outcome = container.importer.importLink(url, "", "") { message ->
+                runOnUiThread { showStatus(message, autoHide = false) }
+            }
+            importing = false
+            when (outcome) {
+                is SourceImporter.Outcome.Imported -> showImported(outcome)
+                is SourceImporter.Outcome.Error -> {
+                    Log.w(TAG, "Importação de diagnóstico falhou: ${outcome.message}")
+                    showStatus(outcome.message, autoHide = false)
+                }
+                SourceImporter.Outcome.NotModified -> Unit
+            }
+            shownCategoryId = null
+            loadCategories()
+            startInitialChannel()
+        }
+    }
+
+    private fun Intent.diagnosticImportUrl(): String? =
+        if (BuildConfig.DIAGNOSTICS) getStringExtra(EXTRA_IMPORT_URL)?.takeIf { it.isNotBlank() } else null
+
     private fun Intent.diagnosticUrl(): String? =
         if (BuildConfig.DIAGNOSTICS) getStringExtra(EXTRA_STREAM_URL)?.takeIf { it.isNotBlank() } else null
 
@@ -372,6 +435,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private companion object {
         const val TAG = "DashMain"
         const val EXTRA_STREAM_URL = "stream_url"
+        const val EXTRA_IMPORT_URL = "m3u_url"
         const val ID_REFRESH = -1L
         const val ID_LOGOUT = -2L
         const val CATEGORY_DEBOUNCE_MS = 200L

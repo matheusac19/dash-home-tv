@@ -47,13 +47,42 @@ abstract class LiveDao {
     @Query("SELECT COUNT(*) FROM channel")
     abstract suspend fun channelCount(): Int
 
+    /** URLs de um canal de lista M3U, na ordem de preferência. Vazio para canais Xtream. */
+    @Query("SELECT url FROM channel_source WHERE channelId = :channelId ORDER BY quality, seq")
+    abstract suspend fun sourceUrls(channelId: Long): List<String>
+
     // ---------- Sincronização ----------
 
     @Query("DELETE FROM channel_staging")
-    abstract suspend fun clearStaging()
+    protected abstract suspend fun clearChannelStaging()
+
+    @Query("DELETE FROM channel_source_staging")
+    protected abstract suspend fun clearSourceStaging()
+
+    @Transaction
+    open suspend fun clearStaging() {
+        clearChannelStaging()
+        clearSourceStaging()
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertStaging(items: List<ChannelStagingEntity>)
+
+    /**
+     * Lista M3U: a mesma chave de canal aparece várias vezes (FHD, HD, SD). O primeiro registro
+     * fica (IGNORE) e cada URL vira uma fonte a mais. A junção acontece no SQLite, sem mapa em memória.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertStagingIgnoring(items: List<ChannelStagingEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertSourceStaging(items: List<ChannelSourceStagingEntity>)
+
+    @Transaction
+    open suspend fun insertM3uBatch(channels: List<ChannelStagingEntity>, sources: List<ChannelSourceStagingEntity>) {
+        insertStagingIgnoring(channels)
+        insertSourceStaging(sources)
+    }
 
     @Query("DELETE FROM channel")
     protected abstract suspend fun deleteChannels()
@@ -65,17 +94,28 @@ abstract class LiveDao {
     )
     protected abstract suspend fun copyStagingToChannels()
 
+    @Query("DELETE FROM channel_source")
+    protected abstract suspend fun deleteSources()
+
+    @Query(
+        "INSERT INTO channel_source (channelId, url, quality, seq) " +
+            "SELECT channelId, url, quality, seq FROM channel_source_staging",
+    )
+    protected abstract suspend fun copyStagingToSources()
+
     @Query("DELETE FROM category")
     protected abstract suspend fun deleteCategories()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insertCategories(items: List<CategoryEntity>)
 
-    /** Troca categorias e canais de uma vez, numa transação curta. */
+    /** Troca categorias, canais e fontes de uma vez, numa transação curta. */
     @Transaction
     open suspend fun publishStaging(categories: List<CategoryEntity>) {
         deleteChannels()
         copyStagingToChannels()
+        deleteSources()
+        copyStagingToSources()
         clearStaging()
         deleteCategories()
         insertCategories(categories)
@@ -85,6 +125,7 @@ abstract class LiveDao {
     open suspend fun clearAll() {
         clearStaging()
         deleteChannels()
+        deleteSources()
         deleteCategories()
     }
 }

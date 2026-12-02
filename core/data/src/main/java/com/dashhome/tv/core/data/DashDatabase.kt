@@ -6,12 +6,20 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.dashhome.tv.core.data.live.CategoryEntity
 import com.dashhome.tv.core.data.live.ChannelEntity
+import com.dashhome.tv.core.data.live.ChannelSourceEntity
+import com.dashhome.tv.core.data.live.ChannelSourceStagingEntity
 import com.dashhome.tv.core.data.live.ChannelStagingEntity
 import com.dashhome.tv.core.data.live.LiveDao
 
 @Database(
-    entities = [CategoryEntity::class, ChannelEntity::class, ChannelStagingEntity::class],
-    version = 1,
+    entities = [
+        CategoryEntity::class,
+        ChannelEntity::class,
+        ChannelStagingEntity::class,
+        ChannelSourceEntity::class,
+        ChannelSourceStagingEntity::class,
+    ],
+    version = 2,
     exportSchema = false,
 )
 abstract class DashDatabase : RoomDatabase() {
