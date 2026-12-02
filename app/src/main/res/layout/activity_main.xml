@@ -23,6 +23,23 @@
         android:textSize="14sp"
         android:visibility="gone" />
 
+    <!-- Último crash (builds debug/medicao). Voltar esconde. -->
+    <TextView
+        android:id="@+id/crash_report"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="24dp"
+        android:layout_marginTop="24dp"
+        android:layout_marginEnd="360dp"
+        android:background="#E6B00020"
+        android:fontFamily="monospace"
+        android:maxLines="24"
+        android:padding="8dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/overlay"
         android:layout_width="match_parent"

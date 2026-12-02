@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var overlay: View
     private lateinit var channelRow: HorizontalGridView
     private var memoryProbe: MemoryProbe? = null
+    private var crashReport: TextView? = null
 
     private val streamUrl: String
         get() = intent.getStringExtra(EXTRA_STREAM_URL)?.takeIf { it.isNotBlank() }
@@ -49,6 +50,13 @@ class MainActivity : Activity() {
             val stats = findViewById<TextView>(R.id.memory_stats)
             stats.visibility = View.VISIBLE
             memoryProbe = MemoryProbe(this) { stats.text = it }
+
+            CrashLog.consume(this)?.let { report ->
+                crashReport = findViewById<TextView>(R.id.crash_report).apply {
+                    text = report
+                    visibility = View.VISIBLE
+                }
+            }
         }
     }
 
@@ -76,6 +84,10 @@ class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val overlayVisible = overlay.visibility == View.VISIBLE
         when {
+            keyCode == KeyEvent.KEYCODE_BACK && crashReport?.visibility == View.VISIBLE -> {
+                crashReport?.visibility = View.GONE
+                return true
+            }
             keyCode == KeyEvent.KEYCODE_BACK && overlayVisible -> {
                 // 1º Voltar esconde o overlay (vídeo limpo); o 2º sai do app.
                 overlay.visibility = View.GONE
