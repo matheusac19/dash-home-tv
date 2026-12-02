@@ -45,6 +45,35 @@ Antes de cada foto, espere o painel atualizar (5 s) e enquadre o painel inteiro.
 
 `memoryClass` = ___ MB · `lowRam` = ___ · RAM total = ___ MB · memória apertada = ___ · modelo = ___ · Android = ___
 
+## Medições já feitas
+
+### Celular (02/12/2026) — referência, NÃO é o aparelho-alvo
+RAM total 11312 MB · `memoryClass` 256 MB · `lowRam` false · memória apertada **false** (perfil de buffer normal: 20 s / 12 MB) · tela 2712×1220 · stream de teste HLS 1080p.
+
+| Momento | PSS | Pico | Java | Nativo | Código | Gráficos |
+|---|---|---|---|---|---|---|
+| t=0:15, com fileira | 87 | 90 | 5 | 11 | 10 | 37 |
+| t=2:52, com fileira, após navegar até o canal 26 | 105 | 105 | 15 | 9 | 6 | 48 |
+| t=3:22, sem fileira | 105 | 106 | 16 | 9 | 5 | 48 |
+
+Leitura:
+- A fileira de cards não custa memória mensurável (105 MB com e sem).
+- Java 5 → 16 MB é o buffer do ExoPlayer (fica no heap Java), dentro do teto de 12 MB do perfil normal. No perfil "memória apertada" o teto é 6 MB.
+- Gráficos (48 MB) é o maior item e escala com a resolução da tela: cada buffer de UI em 2712×1220 tem ~13 MB, contra ~8 MB em 1080p e ~3,7 MB em 720p (estimativa por cálculo, a confirmar no box).
+- O pico estabiliza em ~106 MB: sem sinal de vazamento em 3 minutos.
+
+### Emulador do CI (API 29, software) — só para detectar crash
+PSS ~34 MB, Gráficos 0 (o emulador não contabiliza). Não serve para orçamento.
+
+## Orçamento de memória (PROVISÓRIO até a medição no box)
+| Item | Teto provisório | Origem |
+|---|---|---|
+| PSS total, live + Home, no box de 1 GB | **≤ 110 MB** | Celular mediu 105 MB com buffer e tela maiores; no box os dois diminuem |
+| Heap Java | ≤ 32 MB | Buffer do live (6 MB) + UI + Room + cache de imagens |
+| Cache de imagens em memória (Coil, Fase 2) | ≤ 8 MB | `RGB_565` com memória apertada |
+
+Confirmar no box: o PSS do cenário A tem que ficar abaixo do teto, e a "memória livre no sistema" não pode ficar perto de zero durante a reprodução. Se ficar, o teto baixa.
+
 ## Como sai o orçamento de memória
 Com a tabela preenchida, definimos juntos:
 - **Orçamento da Home final** (Fase 2) = PSS do cenário A + uma folga para imagens e banco, decidida a partir do `memoryClass` e da memória livre no sistema.
