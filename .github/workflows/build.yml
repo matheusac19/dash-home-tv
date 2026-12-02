@@ -44,7 +44,7 @@ jobs:
         run: gradle :app:assembleMedicao --stacktrace
 
       - name: Publicar APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: dashhome-medicao-${{ github.run_number }}
           path: app/build/outputs/apk/medicao/*.apk
@@ -57,7 +57,7 @@ jobs:
 
       - name: Relatórios (testes e lint)
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: relatorios-${{ github.run_number }}
           path: |
