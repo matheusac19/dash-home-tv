@@ -22,6 +22,14 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         class M3u(val url: String, val epgUrl: String?) : Source {
             override fun toString(): String = "M3u(url=***)"
         }
+
+        /**
+         * Lista M3U importada de um arquivo. O conteúdo já está no banco; não dá para atualizar
+         * sem o arquivo (o pendrive pode não estar ligado), então o usuário escolhe de novo.
+         */
+        class M3uFile(val name: String) : Source {
+            override fun toString(): String = "M3uFile(***)"
+        }
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -32,7 +40,7 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
     @Volatile
     private var cachedM3u: Source.M3u? = null
 
-    fun source(): Source? = account()?.let { Source.Xtream(it) } ?: m3u()
+    fun source(): Source? = account()?.let { Source.Xtream(it) } ?: m3u() ?: file()
 
     /** Conta Xtream, se a fonte atual for Xtream. */
     fun account(): XtreamAccount? {
@@ -53,6 +61,14 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         }.getOrNull().also { cachedM3u = it }
     }
 
+    @Volatile
+    private var cachedFile: Source.M3uFile? = null
+
+    private fun file(): Source.M3uFile? {
+        cachedFile?.let { return it }
+        return credentials.get(KEY_FILE)?.let { Source.M3uFile(it) }.also { cachedFile = it }
+    }
+
     fun save(account: XtreamAccount, info: XtreamAccountInfo) {
         val json = JSONObject()
             .put("server", account.serverUrl)
@@ -61,6 +77,8 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
             .toString()
         credentials.put(KEY_ACCOUNT, json)
         credentials.put(KEY_M3U, null)
+        credentials.put(KEY_FILE, null)
+        cachedFile = null
         cachedXtream = account
         cachedM3u = null
         prefs.edit()
@@ -74,10 +92,23 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         val json = JSONObject().put("url", url).apply { if (epgUrl != null) put("epg", epgUrl) }.toString()
         credentials.put(KEY_M3U, json)
         credentials.put(KEY_ACCOUNT, null)
+        credentials.put(KEY_FILE, null)
+        cachedFile = null
         cachedM3u = Source.M3u(url, epgUrl)
         cachedXtream = null
         prefs.edit().clear().apply()
         m3uValidators = validators
+    }
+
+    /** Salva a lista importada de um arquivo ([name] é só o nome de exibição). Troca a fonte anterior. */
+    fun saveM3uFile(name: String) {
+        credentials.put(KEY_FILE, name)
+        credentials.put(KEY_ACCOUNT, null)
+        credentials.put(KEY_M3U, null)
+        cachedFile = Source.M3uFile(name)
+        cachedXtream = null
+        cachedM3u = null
+        prefs.edit().clear().apply()
     }
 
     /** Depois de "Atualizar lista": guarda os novos validadores e o guia indicado pela lista. */
@@ -108,6 +139,8 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
     fun logout() {
         credentials.put(KEY_ACCOUNT, null)
         credentials.put(KEY_M3U, null)
+        credentials.put(KEY_FILE, null)
+        cachedFile = null
         cachedXtream = null
         cachedM3u = null
         prefs.edit().clear().apply()
@@ -141,6 +174,7 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         const val PREFS = "dash_account"
         const val KEY_ACCOUNT = "xtream_account"
         const val KEY_M3U = "m3u_source"
+        const val KEY_FILE = "m3u_file"
         const val KEY_FORMATS = "allowed_formats"
         const val KEY_LAST_CHANNEL = "last_channel"
         const val KEY_LAST_SYNC = "last_sync"

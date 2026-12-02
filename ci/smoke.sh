@@ -6,7 +6,8 @@ set -u
 
 PKG=com.dashhome.tv
 ZAP_WAIT_S=12
-WAIT_S=$((30 + 4 * ZAP_WAIT_S))
+ZAPS=5
+WAIT_S=$((30 + ZAPS * ZAP_WAIT_S))
 OUT=smoke-out
 mkdir -p "$OUT"
 
@@ -49,18 +50,30 @@ adb shell am force-stop "$PKG"
 
 # 2) Lista M3U de teste (só builds debug/medicao): importa, toca e troca de canal.
 #    A lista é servida pelo próprio runner; o emulador enxerga o host em 10.0.2.2.
-python3 -m http.server 8765 --bind 127.0.0.1 --directory ci > "$OUT/http.txt" 2>&1 &
+#    A lista é a de teste do repositório + um canal que só abre com os cabeçalhos pedidos
+#    (User-Agent e Referer no estilo Kodi): serve.py responde 403 sem eles e registra o que recebeu.
+mkdir -p "$OUT/serve"
+{
+  cat ci/lista-teste.m3u
+  printf '#EXTINF:-1 tvg-chno="6" group-title="Testes",Cabecalho CI
+'
+  printf 'http://10.0.2.2:8765/hdr.m3u8|User-Agent=DashTeste&Referer=http%%3A%%2F%%2Fteste.local%%2F
+'
+} > "$OUT/serve/lista.m3u"
+: > "$OUT/serve.log"
+python3 ci/serve.py 8765 "$OUT/serve" "$OUT/serve.log" > "$OUT/http.txt" 2>&1 &
 HTTP_PID=$!
 trap 'kill $HTTP_PID 2>/dev/null' EXIT
 sleep 2
-LIST_URL="http://10.0.2.2:8765/lista-teste.m3u"
+LIST_URL="http://10.0.2.2:8765/lista.m3u"
 
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" --es m3u_url "$LIST_URL" > "$OUT/am-start.txt" 2>&1
 sleep 30
 
-# Troca de canal: Big Buck Bunny -> Fallback (1ª fonte quebrada) -> Akamai -> Canal Quebrado -> Cabeçalho Kodi
-for i in 1 2 3 4; do
+# Troca de canal: Big Buck Bunny -> Fallback (1ª fonte quebrada) -> Apple -> Canal Quebrado
+#                 -> Cabeçalho Kodi (cabeçalhos sem efeito no servidor público) -> Cabeçalho CI
+for i in $(seq "$ZAPS"); do
   adb shell input keyevent KEYCODE_CHANNEL_UP
   sleep "$ZAP_WAIT_S"
 done
@@ -98,11 +111,11 @@ else
 fi
 
 frames=$(grep -c "first_frame_ms" "$OUT/logcat.txt")
-if [ "$frames" -ge 3 ]; then
+if [ "$frames" -ge 4 ]; then
   annotate notice "Smoke: 1º frame" "$frames canais mostraram vídeo:
 $(grep -o "first_frame_ms=.*" "$OUT/logcat.txt")"
 else
-  annotate error "Smoke: 1º frame" "Só $frames canais mostraram vídeo (esperado >= 3)"
+  annotate error "Smoke: 1º frame" "Só $frames canais mostraram vídeo (esperado >= 4)"
   status=1
 fi
 
@@ -110,6 +123,23 @@ if grep -q "fonte alternativa" "$OUT/logcat.txt"; then
   annotate notice "Smoke: fallback" "A 1ª fonte quebrada foi trocada pela próxima versão do canal"
 else
   annotate warning "Smoke: fallback" "Não houve troca de fonte no canal Fallback"
+fi
+
+# Cabeçalhos por canal: o servidor só libera o canal se receber o User-Agent e o Referer da lista.
+if grep -q "^hdr OK" "$OUT/serve.log"; then
+  annotate notice "Smoke: cabeçalhos" "O canal recebeu os cabeçalhos da lista: $(grep -m1 "^hdr OK" "$OUT/serve.log")"
+else
+  annotate error "Smoke: cabeçalhos" "O servidor não recebeu os cabeçalhos do canal. Registro: $(cat "$OUT/serve.log")"
+  status=1
+fi
+if grep -q "^hdr NEGADO" "$OUT/serve.log"; then
+  annotate warning "Smoke: cabeçalhos" "Houve pedido sem os cabeçalhos: $(grep -m1 "^hdr NEGADO" "$OUT/serve.log")"
+fi
+
+# Nenhuma credencial ou cabeçalho pode aparecer no log do app.
+if grep -qE "DashTeste|teste\.local" "$OUT/logcat.txt"; then
+  annotate error "Smoke: vazamento" "Cabeçalho do canal apareceu no logcat"
+  status=1
 fi
 
 player=$(grep -E "DashPlayer|DashCrash" "$OUT/logcat.txt" | tail -15)

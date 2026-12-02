@@ -12,6 +12,8 @@ data class M3uEntry(
     val logo: String?,
     val tvgId: String?,
     val number: Int?,
+    /** Cabeçalhos HTTP do canal (User-Agent, Referer...). Podem ter token: nunca em log. */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     enum class Kind {
         /** Canal ao vivo (http/https). */

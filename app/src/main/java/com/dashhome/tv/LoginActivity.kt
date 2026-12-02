@@ -1,6 +1,7 @@
 package com.dashhome.tv
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -26,6 +27,7 @@ class LoginActivity : Activity() {
     private lateinit var user: EditText
     private lateinit var password: EditText
     private lateinit var submit: Button
+    private lateinit var pickFile: Button
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,9 +38,11 @@ class LoginActivity : Activity() {
         user = findViewById(R.id.login_user)
         password = findViewById(R.id.login_password)
         submit = findViewById(R.id.login_submit)
+        pickFile = findViewById(R.id.login_pick_file)
         status = findViewById(R.id.login_status)
 
         submit.setOnClickListener { login() }
+        pickFile.setOnClickListener { chooseFile() }
         password.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 login()
@@ -72,6 +76,33 @@ class LoginActivity : Activity() {
         }
     }
 
+    /** Seletor de arquivos do sistema (sem permissão de armazenamento). Boxes de TV nem sempre têm um. */
+    private fun chooseFile() {
+        if (!submit.isEnabled) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        try {
+            startActivityForResult(intent, REQUEST_FILE)
+        } catch (e: ActivityNotFoundException) {
+            status.setText(R.string.login_no_picker)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FILE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        setBusy(true)
+        scope.launch {
+            val outcome = container.importer.importFile(uri) { message -> runOnUiThread { status.text = message } }
+            when (outcome) {
+                is SourceImporter.Outcome.Imported, SourceImporter.Outcome.NotModified -> openHome()
+                is SourceImporter.Outcome.Error -> fail(outcome.message)
+            }
+        }
+    }
+
     private fun openHome() {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -87,6 +118,7 @@ class LoginActivity : Activity() {
 
     private fun setBusy(busy: Boolean) {
         submit.isEnabled = !busy
+        pickFile.isEnabled = !busy
         server.isEnabled = !busy
         user.isEnabled = !busy
         password.isEnabled = !busy
@@ -96,5 +128,9 @@ class LoginActivity : Activity() {
     private fun hideKeyboard() {
         val focused: View = currentFocus ?: return
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(focused.windowToken, 0)
+    }
+
+    private companion object {
+        const val REQUEST_FILE = 1
     }
 }

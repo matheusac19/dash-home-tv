@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.CategoryEntity
 import com.dashhome.tv.core.data.live.ChannelEntity
+import com.dashhome.tv.core.player.LiveSource
 import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.UrlRedactor
 import com.dashhome.tv.core.ui.CardAdapter
@@ -175,22 +176,24 @@ class MainActivity : Activity(), PlayerManager.Listener {
         showBanner(channel)
         playJob?.cancel()
         playJob = scope.launch {
-            val urls = when (val source = container.accounts.source()) {
+            val sources = when (val source = container.accounts.source()) {
                 // Xtream: URLs montadas agora, com a conta cifrada; nunca ficam no banco.
                 is AccountRepository.Source.Xtream -> container.accounts.liveExtensions()
-                    .map { source.account.liveStreamUrl(channel.streamId, it) }
-                // Lista M3U: versões do canal (FHD, HD, SD...) na ordem de preferência.
-                is AccountRepository.Source.M3u -> container.live.sourceUrls(channel.streamId)
+                    .map { LiveSource(source.account.liveStreamUrl(channel.streamId, it)) }
+                // Lista M3U (link ou arquivo): versões do canal (FHD, HD, SD...) na ordem de
+                // preferência, cada uma com os cabeçalhos que a lista pediu.
+                is AccountRepository.Source.M3u, is AccountRepository.Source.M3uFile ->
+                    container.live.sources(channel.streamId).map { LiveSource(it.url, it.headers) }
                 null -> {
                     openLogin()
                     return@launch
                 }
             }
             if (currentChannel?.streamId != channel.streamId) return@launch // já trocou de novo
-            if (urls.isEmpty()) {
+            if (sources.isEmpty()) {
                 showStatus(getString(R.string.status_channel_failed, "sem fonte"), autoHide = true)
             } else {
-                player.playLive(urls)
+                player.playSources(sources)
             }
         }
     }

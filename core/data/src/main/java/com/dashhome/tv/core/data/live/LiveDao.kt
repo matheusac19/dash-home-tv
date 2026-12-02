@@ -47,9 +47,9 @@ abstract class LiveDao {
     @Query("SELECT COUNT(*) FROM channel")
     abstract suspend fun channelCount(): Int
 
-    /** URLs de um canal de lista M3U, na ordem de preferência. Vazio para canais Xtream. */
-    @Query("SELECT url FROM channel_source WHERE channelId = :channelId ORDER BY quality, seq")
-    abstract suspend fun sourceUrls(channelId: Long): List<String>
+    /** Fontes de um canal de lista M3U, na ordem de preferência. Vazio para canais Xtream. */
+    @Query("SELECT * FROM channel_source WHERE channelId = :channelId ORDER BY quality, seq")
+    abstract suspend fun sources(channelId: Long): List<ChannelSourceEntity>
 
     // ---------- Sincronização ----------
 
@@ -98,8 +98,8 @@ abstract class LiveDao {
     protected abstract suspend fun deleteSources()
 
     @Query(
-        "INSERT INTO channel_source (channelId, url, quality, seq) " +
-            "SELECT channelId, url, quality, seq FROM channel_source_staging",
+        "INSERT INTO channel_source (channelId, url, quality, seq, headers) " +
+            "SELECT channelId, url, quality, seq, headers FROM channel_source_staging",
     )
     protected abstract suspend fun copyStagingToSources()
 

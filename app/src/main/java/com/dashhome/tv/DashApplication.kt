@@ -23,8 +23,17 @@ class AppContainer(app: Application) {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(
+                // Só define o User-Agent do app se a requisição ainda não tem um: listas M3U podem
+                // exigir um próprio por canal (aplicado pelo PlayerManager).
                 Interceptor { chain ->
-                    chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+                    val request = chain.request()
+                    chain.proceed(
+                        if (request.header("User-Agent") == null) {
+                            request.newBuilder().header("User-Agent", USER_AGENT).build()
+                        } else {
+                            request
+                        },
+                    )
                 },
             )
             .build()

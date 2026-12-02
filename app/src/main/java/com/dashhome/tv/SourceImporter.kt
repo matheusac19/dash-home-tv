@@ -1,6 +1,8 @@
 package com.dashhome.tv
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.LiveRepository
@@ -8,6 +10,11 @@ import com.dashhome.tv.core.sources.SourceException
 import com.dashhome.tv.core.sources.SourceLinks
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamAuthResult
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.source
 
 /**
  * "Cole o link e o app faz o resto": descobre se o link é de um painel Xtream ou de uma lista M3U,
@@ -65,6 +72,51 @@ class SourceImporter(private val context: Context, private val container: AppCon
         return importM3u(url.toString(), onStatus)
     }
 
+    /**
+     * Importa uma lista M3U de um arquivo escolhido pelo usuário (pendrive, armazenamento).
+     * O conteúdo vai para o banco; o arquivo não é lido de novo depois.
+     */
+    suspend fun importFile(uri: Uri, onStatus: (String) -> Unit): Outcome {
+        onStatus(context.getString(R.string.login_reading_file))
+        val name = displayName(uri)
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("sem acesso ao arquivo")
+                input.source().buffer().use { src -> live.syncM3uFile(src) { onStatus(progress(it)) } }
+            }
+            when (result) {
+                LiveRepository.M3uSyncResult.NotModified -> Outcome.NotModified
+                is LiveRepository.M3uSyncResult.Done -> {
+                    accounts.saveM3uFile(name)
+                    accounts.lastSyncAtMillis = System.currentTimeMillis()
+                    if (BuildConfig.DIAGNOSTICS) {
+                        Log.i(TAG, "m3u_import canais=${result.channels} vod_ignorados=${result.vodSkipped} origem=arquivo")
+                    }
+                    Outcome.Imported(result.channels, result.vodSkipped)
+                }
+            }
+        } catch (e: SourceException) {
+            Outcome.Error(e.message.orEmpty())
+        } catch (e: IOException) {
+            Outcome.Error(context.getString(R.string.login_file_unreadable))
+        } catch (e: SecurityException) {
+            Outcome.Error(context.getString(R.string.login_file_unreadable))
+        }
+    }
+
+    /** Só o nome do arquivo (sem pasta), para mostrar na tela. */
+    private fun displayName(uri: Uri): String {
+        val fromProvider = try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: RuntimeException) {
+            null
+        }
+        return fromProvider ?: uri.lastPathSegment?.substringAfterLast('/') ?: "lista.m3u"
+    }
+
     /** "Atualizar lista" da fonte atual. */
     suspend fun refresh(onStatus: (String) -> Unit): Outcome =
         when (val source = accounts.source()) {
@@ -85,6 +137,8 @@ class SourceImporter(private val context: Context, private val container: AppCon
                     Outcome.Error(e.message.orEmpty())
                 }
             }
+            // O arquivo não é lido de novo (o pendrive pode não estar ligado): escolher outra vez.
+            is AccountRepository.Source.M3uFile -> Outcome.Error(context.getString(R.string.status_file_refresh))
             null -> Outcome.Error(context.getString(R.string.status_no_source))
         }
 

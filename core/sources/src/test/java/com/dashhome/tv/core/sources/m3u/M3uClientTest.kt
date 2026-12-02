@@ -50,6 +50,65 @@ class M3uClientTest {
         assertEquals("\"v1\"", result.validators.etag)
     }
 
+    private fun gzip(text: String): Buffer {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(bytes).use { it.write(text.toByteArray()) }
+        return Buffer().write(bytes.toByteArray())
+    }
+
+    private val sample = "#EXTM3U\n#EXTINF:-1 group-title=\"G\",A FHD\nhttp://s/a.ts\n#EXTINF:-1,B\nhttp://s/b.ts\n"
+
+    @Test
+    fun `lista gz importa igual a lista em texto`() = runBlocking {
+        server.enqueue(MockResponse().setBody(gzip(sample)))
+        val names = mutableListOf<String>()
+        val result = client.stream(link) { batch -> names += batch.map { it.name } } as M3uClient.Result.Done
+        assertEquals(listOf("A FHD", "B"), names)
+        assertEquals(2, result.live)
+    }
+
+    @Test
+    fun `gz corrompido da mensagem clara`() {
+        val broken = gzip(sample).readByteArray().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
+        server.enqueue(MockResponse().setBody(Buffer().write(broken)))
+        val e = assertThrows(M3uException::class.java) { runBlocking { client.stream(link) {} } }
+        assertTrue(e.message!!.contains("corrompido"))
+    }
+
+    @Test
+    fun `gz acima do teto e interrompido`() {
+        val big = StringBuilder("#EXTM3U\n").apply { repeat(500) { append("#EXTINF:-1,C$it\nhttp://s/$it.ts\n") } }
+        val e = assertThrows(M3uException::class.java) {
+            val source = M3uClient.openList(gzip(big.toString()), maxUncompressed = 1_000)
+            M3uParser(source).entries().count()
+        }
+        assertTrue(e.message!!.contains("grande demais"))
+    }
+
+    @Test
+    fun `gz que nao contem lista M3U e recusado`() {
+        val e = assertThrows(M3uException::class.java) { M3uClient.openList(gzip("<html>pagina</html>")) }
+        assertTrue(e.message!!.contains("página"))
+    }
+
+    @Test
+    fun `arquivo local importa sem rede, inclusive compactado`() = runBlocking {
+        val plain = mutableListOf<String>()
+        client.streamFrom(Buffer().writeUtf8(sample)) { plain += it.map { e -> e.name } }
+        val zipped = mutableListOf<String>()
+        client.streamFrom(gzip(sample)) { zipped += it.map { e -> e.name } }
+        assertEquals(listOf("A FHD", "B"), plain)
+        assertEquals(plain, zipped)
+    }
+
+    @Test
+    fun `arquivo local que nao e lista da mensagem`() {
+        val e = assertThrows(M3uException::class.java) {
+            runBlocking { client.streamFrom(Buffer().writeUtf8("<addons><addon id=\"x\"/></addons>")) {} }
+        }
+        assertTrue(e.message!!.contains("repositório do Kodi"))
+    }
+
     @Test
     fun `envia validadores e entende 304`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(304))

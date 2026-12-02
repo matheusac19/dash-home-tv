@@ -34,14 +34,12 @@ Na Fase 1, nenhuma URL de stream era gravada: as do Xtream são montadas na hora
 - **Logs:** nenhuma URL vai para log sem passar pelo `UrlRedactor`. As mensagens de erro do download não usam `e.message` do OkHttp, que pode conter a URL.
 
 ## Limitações conhecidas
-- **Cabeçalhos estilo Kodi** (`url|User-Agent=...&Referer=...`) são removidos da URL, não aplicados. Canais que exigem esses cabeçalhos podem falhar. Para aplicá-los é preciso um `ResolvingDataSource` por canal (tarefa futura).
-- `#EXTVLCOPT` (user-agent/referrer do VLC) também é ignorado pelo mesmo motivo.
-- Listas `.m3u.gz` e importação de arquivo local (pendrive) ainda não são suportadas.
+- (Resolvido na Fase 1.6) cabeçalhos estilo Kodi, `.m3u.gz` e importação de arquivo local: ver [FASE1.6.md](FASE1.6.md).
 - Protocolos fora de http/https (rtmp, rtsp, udp) são ignorados.
 - O app **não roda addons nem repositórios do Kodi**: eles são código Python que depende do próprio Kodi.
 
 ## Conteúdo
-O app continua sendo um player neutro: não vem com listas, não sugere listas e toca só o que o usuário cadastrar. A lista de teste do repositório (`ci/lista-teste.m3u`) tem apenas streams públicos de teste, publicados por empresas de vídeo para testar players (Mux, Apple, Akamai, Unified Streaming), mais dois endereços `.invalid` de propósito para exercitar o fallback.
+O app continua sendo um player neutro: não vem com listas, não sugere listas e toca só o que o usuário cadastrar. A lista de teste do repositório (`ci/lista-teste.m3u`) tem apenas streams públicos de teste, publicados por empresas de vídeo para testar players (Mux, Apple, Unified Streaming), mais dois endereços `.invalid` de propósito para exercitar o fallback.
 
 ## Como testar sem conta
 1. Instale o APK `dashhome-medicao-N` da execução mais recente em *Actions*.

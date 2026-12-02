@@ -5,8 +5,8 @@ https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
 http://canal-quebrado.invalid/fallback.m3u8
 #EXTINF:-1 group-title="Testes",Fallback SD
 https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
-#EXTINF:-1 tvg-chno="3" group-title="Testes",Akamai Ao Vivo
-https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8
+#EXTINF:-1 tvg-chno="3" group-title="Testes",Apple Bipbop 16x9
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8
 #EXTINF:-1 tvg-chno="4" group-title="Testes",Canal Quebrado
 http://canal-quebrado.invalid/sem-fonte.m3u8
 #EXTINF:-1 tvg-chno="5" group-title="Testes",Cabecalho Kodi

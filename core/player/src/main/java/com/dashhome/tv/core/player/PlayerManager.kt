@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -57,8 +58,8 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
 
     private var player: ExoPlayer? = null
 
-    // Fontes alternativas do item atual (ex.: .ts e depois .m3u8). Só em memória.
-    private var sources: List<String> = emptyList()
+    // Fontes alternativas do item atual (ex.: .ts e depois .m3u8, ou FHD e depois HD). Só em memória.
+    private var sources: List<LiveSource> = emptyList()
     private var sourceIndex = 0
     private var requestedAt = 0L
     private var waitingFirstFrame = false
@@ -68,6 +69,20 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
     private val retryCurrentSource = Runnable { if (sources.isNotEmpty()) prepareSource(fresh = false) }
     private var currentSourceRendered = false
     private var retriesOnSource = 0
+
+    // Cabeçalhos da fonte em reprodução, lidos pela thread de carregamento do ExoPlayer.
+    @Volatile
+    private var currentHeaders: Map<String, String> = emptyMap()
+
+    private val headerResolver = ResolvingDataSource.Resolver { dataSpec ->
+        val extra = currentHeaders
+        val scheme = dataSpec.uri.scheme
+        if (extra.isEmpty() || (scheme != "http" && scheme != "https")) {
+            dataSpec
+        } else {
+            dataSpec.withRequestHeaders(dataSpec.httpRequestHeaders + extra)
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
@@ -118,7 +133,8 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
 
         // Mesmo cliente HTTP da API Xtream: um pool de conexões só, redirects http<->https.
         val http = OkHttpDataSource.Factory(callFactory)
-        val dataSource = DefaultDataSource.Factory(appContext, http)
+        // Cabeçalhos por canal (User-Agent, Referer...) entram em todas as requisições do item.
+        val dataSource = ResolvingDataSource.Factory(DefaultDataSource.Factory(appContext, http), headerResolver)
 
         val exo = ExoPlayer.Builder(appContext, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
@@ -146,9 +162,12 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
      * Toca um item ao vivo reaproveitando a instância (zapping sem recriar o player).
      * @param urls fontes em ordem de preferência; se uma falhar, tenta a próxima.
      */
-    fun playLive(urls: List<String>) {
-        require(urls.isNotEmpty()) { "Nenhuma fonte para tocar" }
-        sources = urls
+    fun playLive(urls: List<String>) = playSources(urls.map { LiveSource(it) })
+
+    /** Como [playLive], com cabeçalhos HTTP por fonte (listas M3U). */
+    fun playSources(sources: List<LiveSource>) {
+        require(sources.isNotEmpty()) { "Nenhuma fonte para tocar" }
+        this.sources = sources
         startFromFirstSource()
     }
 
@@ -169,10 +188,16 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
             currentSourceRendered = false
             retriesOnSource = 0
         }
-        val url = sources[sourceIndex]
-        Log.i(TAG, "Tocando ${UrlRedactor.redact(url)} (memoriaApertada=$isMemoryConstrained)")
+        val source = sources[sourceIndex]
+        currentHeaders = source.headers
+        // Só a quantidade de cabeçalhos: o conteúdo pode ter token.
+        Log.i(
+            TAG,
+            "Tocando ${UrlRedactor.redact(source.url)} cabecalhos=${source.headers.size} " +
+                "(memoriaApertada=$isMemoryConstrained)",
+        )
         obtain().apply {
-            setMediaItem(MediaItem.fromUri(url))
+            setMediaItem(MediaItem.fromUri(source.url))
             prepare()
             playWhenReady = true
         }
@@ -198,13 +223,14 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
         player?.release()
         player = null
         sources = emptyList()
+        currentHeaders = emptyMap()
     }
 
     private fun logError(error: PlaybackException) {
         Log.w(
             TAG,
             "Erro de reprodução ${error.errorCodeName} na fonte ${sourceIndex + 1}/${sources.size}: " +
-                UrlRedactor.redact(sources.getOrNull(sourceIndex)),
+                UrlRedactor.redact(sources.getOrNull(sourceIndex)?.url),
         )
         // Não passar a exceção ao Log: as mensagens da cadeia podem conter a URL completa.
         var cause: Throwable? = error.cause

@@ -9,6 +9,10 @@
     <string name="login_password_hint">Senha (só Xtream)</string>
     <string name="login_submit">Entrar</string>
     <string name="login_note">Lista M3U: cole o link e deixe usuário e senha em branco. Links get.php?username=…&amp;password=… são reconhecidos como Xtream. O app não vem com listas: ele toca só o que você cadastrar.</string>
+    <string name="login_pick_file">Escolher arquivo (.m3u ou .m3u.gz)</string>
+    <string name="login_reading_file">Lendo o arquivo…</string>
+    <string name="login_file_unreadable">Não foi possível ler o arquivo.</string>
+    <string name="login_no_picker">Este aparelho não tem seletor de arquivos; use o link da lista.</string>
     <string name="login_checking">Verificando a conta…</string>
     <string name="login_downloading">Conta OK. Baixando a lista de canais…</string>
     <string name="login_downloading_list">Baixando a lista…</string>
@@ -31,6 +35,7 @@
     <string name="status_synced">Lista atualizada: %1$d canais</string>
     <string name="status_synced_vod">Lista atualizada: %1$d canais (%2$d filmes/séries ficam para o catálogo, numa próxima fase)</string>
     <string name="status_not_modified">A lista não mudou desde a última atualização.</string>
+    <string name="status_file_refresh">Lista de arquivo: escolha o arquivo de novo em “Trocar de lista”.</string>
     <string name="status_no_source">Nenhuma lista cadastrada.</string>
     <string name="status_importing">Importando a lista de teste…</string>
     <string name="status_channel_failed">Canal indisponível (%1$s)</string>

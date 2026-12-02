@@ -60,6 +60,8 @@ data class ChannelSourceEntity(
     val url: String,
     val quality: Int,
     val seq: Int,
+    /** Cabeçalhos HTTP do canal (User-Agent, Referer...) em `StreamHeaders.encode`. Podem ter token. */
+    val headers: String? = null,
 )
 
 @Entity(tableName = "channel_source_staging", primaryKeys = ["channelId", "url"])
@@ -68,4 +70,5 @@ data class ChannelSourceStagingEntity(
     val url: String,
     val quality: Int,
     val seq: Int,
+    val headers: String? = null,
 )

@@ -9,13 +9,19 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
+import okio.ForwardingSource
+import okio.GzipSource
+import okio.Source
+import okio.buffer
 
 /**
- * Baixa uma lista M3U do usuário em streaming e entrega os canais ao vivo em lotes.
+ * Lê uma lista M3U do usuário (link ou arquivo) em streaming e entrega os canais ao vivo em lotes.
  * Filmes/séries e protocolos não suportados são só contados (o catálogo VOD vem depois).
+ * Aceita lista compactada (`.m3u.gz`): é descompactada em streaming, sem ocupar memória.
  */
 class M3uClient(private val http: OkHttpClient) {
 
@@ -58,10 +64,8 @@ class M3uClient(private val http: OkHttpClient) {
                     if (!it.isSuccessful) {
                         throw M3uException("O servidor da lista respondeu com erro HTTP ${it.code}.")
                     }
-                    val source = it.body!!.source()
-                    checkLooksLikeM3u(source)
                     val newValidators = Validators(it.header("ETag"), it.header("Last-Modified"))
-                    read(source, batchSize, onBatch).copy(validators = newValidators)
+                    read(it.body!!.source(), batchSize, onBatch).copy(validators = newValidators)
                 }
             }
         } catch (e: IOException) {
@@ -71,11 +75,30 @@ class M3uClient(private val http: OkHttpClient) {
         }
     }
 
-    private suspend fun read(
+    /**
+     * Lista que já está no aparelho (arquivo escolhido pelo usuário): sem rede nem validadores.
+     * Quem chama fecha [source].
+     * @throws M3uException com mensagem para o usuário.
+     */
+    suspend fun streamFrom(
         source: BufferedSource,
+        batchSize: Int = 500,
+        onBatch: suspend (List<M3uEntry>) -> Unit,
+    ): Result.Done =
+        withContext(Dispatchers.IO) {
+            try {
+                read(source, batchSize, onBatch)
+            } catch (e: IOException) {
+                throw M3uException("Não foi possível ler o arquivo.", e)
+            }
+        }
+
+    private suspend fun read(
+        raw: BufferedSource,
         batchSize: Int,
         onBatch: suspend (List<M3uEntry>) -> Unit,
     ): Result.Done {
+        val source = openList(raw)
         val parser = M3uParser(source)
         var live = 0
         var vod = 0
@@ -102,21 +125,43 @@ class M3uClient(private val http: OkHttpClient) {
 
     internal companion object {
         private const val SNIFF_BYTES = 1024L
+
+        /** Teto da lista descompactada: protege contra arquivo .gz "bomba". */
+        internal const val MAX_UNCOMPRESSED_BYTES = 256L * 1024 * 1024
+
         private val ZIP = "PK".encodeUtf8()
         private val GZIP = ByteString.of(0x1f, 0x8b.toByte())
 
-        /** Olha o começo da resposta sem consumi-la e explica o que veio, se não for M3U. */
-        fun checkLooksLikeM3u(source: BufferedSource) {
+        /**
+         * Prepara a leitura: descompacta se for `.gz` e confere que o conteúdo parece M3U.
+         * Devolve a fonte já pronta para o leitor.
+         */
+        fun openList(raw: BufferedSource, maxUncompressed: Long = MAX_UNCOMPRESSED_BYTES): BufferedSource {
+            val plain = if (head(raw).startsWith(GZIP)) {
+                GuardedGunzip(raw, maxUncompressed).buffer()
+            } else {
+                raw
+            }
+            checkLooksLikeM3u(plain)
+            return plain
+        }
+
+        private fun head(source: BufferedSource): ByteString {
             val peek = source.peek()
             val size = if (peek.request(SNIFF_BYTES)) SNIFF_BYTES else peek.buffer.size
-            val head = peek.readByteString(size)
+            return peek.readByteString(size)
+        }
+
+        /** Olha o começo do conteúdo sem consumi-lo e explica o que veio, se não for M3U. */
+        fun checkLooksLikeM3u(source: BufferedSource) {
+            val head = head(source)
             if (head.startsWith(ZIP)) {
                 throw M3uException(
                     "O link é de um arquivo .zip (por exemplo, um addon do Kodi). " +
                         "O app aceita só listas M3U ou contas Xtream.",
                 )
             }
-            if (head.startsWith(GZIP)) throw M3uException("Listas compactadas (.gz) ainda não são suportadas.")
+            if (head.startsWith(GZIP)) throw M3uException("O conteúdo do arquivo compactado não é uma lista M3U.")
             val text = head.utf8().removePrefix("\uFEFF").trimStart()
             when {
                 text.isEmpty() -> throw M3uException("A lista está vazia.")
@@ -131,9 +176,47 @@ class M3uClient(private val http: OkHttpClient) {
                         "Se o arquivo está no GitHub, use o link do botão \"Raw\".",
                 )
                 text.startsWith("{") || text.startsWith("[") ->
-                    throw M3uException("O link devolveu dados JSON, não uma lista M3U.")
-                else -> throw M3uException("O conteúdo do link não é uma lista M3U.")
+                    throw M3uException("O conteúdo é JSON, não uma lista M3U.")
+                else -> throw M3uException("O conteúdo não é uma lista M3U.")
             }
         }
+    }
+
+    /**
+     * Descompacta gzip em streaming. Dois cuidados:
+     * - para a lista descompactada acima de [limit], em vez de seguir até estourar o tempo;
+     * - erro do próprio gzip (arquivo corrompido) vira mensagem clara, mas falha de rede
+     *   ou de leitura continua sendo a falha original.
+     */
+    private class GuardedGunzip(upstream: Source, private val limit: Long) : Source {
+        private var upstreamError: IOException? = null
+        private val tracked = object : ForwardingSource(upstream) {
+            override fun read(sink: Buffer, byteCount: Long): Long =
+                try {
+                    super.read(sink, byteCount)
+                } catch (e: IOException) {
+                    upstreamError = e
+                    throw e
+                }
+        }
+        private val gunzip = GzipSource(tracked)
+        private var total = 0L
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            val n = try {
+                gunzip.read(sink, byteCount)
+            } catch (e: IOException) {
+                throw upstreamError ?: M3uException("O arquivo .gz está corrompido.", e)
+            }
+            if (n > 0) {
+                total += n
+                if (total > limit) throw M3uException("A lista descompactada é grande demais.")
+            }
+            return n
+        }
+
+        override fun timeout() = gunzip.timeout()
+
+        override fun close() = gunzip.close()
     }
 }

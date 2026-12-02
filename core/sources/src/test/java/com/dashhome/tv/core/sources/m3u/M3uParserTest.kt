@@ -68,9 +68,38 @@ class M3uParserTest {
     }
 
     @Test
-    fun `remove cabecalhos estilo Kodi da URL`() {
+    fun `cabecalhos estilo Kodi saem da URL e viram cabecalhos do canal`() {
         val (entries, _) = parse("#EXTINF:-1,A\nhttp://s/a.m3u8|User-Agent=X&Referer=http://r/\n")
-        assertEquals("http://s/a.m3u8", entries.single().url)
+        val e = entries.single()
+        assertEquals("http://s/a.m3u8", e.url)
+        assertEquals(mapOf("User-Agent" to "X", "Referer" to "http://r/"), e.headers)
+    }
+
+    @Test
+    fun `EXTVLCOPT e KODIPROP geram os mesmos cabecalhos`() {
+        val (entries, _) = parse(
+            "#EXTM3U\n" +
+                "#EXTINF:-1,Vlc\n" +
+                "#EXTVLCOPT:http-user-agent=Agente\n" +
+                "#EXTVLCOPT:http-referrer=http://ref/\n" +
+                "http://s/vlc.m3u8\n" +
+                "#KODIPROP:inputstream.adaptive.stream_headers=User-Agent=Kodi&Origin=http://o\n" +
+                "#KODIPROP:inputstream.adaptive.license_key=segredo\n" +
+                "#EXTINF:-1,Kodi\n" +
+                "http://s/kodi.m3u8\n",
+        )
+        assertEquals(mapOf("User-Agent" to "Agente", "Referer" to "http://ref/"), entries[0].headers)
+        assertEquals(mapOf("User-Agent" to "Kodi", "Origin" to "http://o"), entries[1].headers)
+    }
+
+    @Test
+    fun `cabecalhos da URL valem mais e nao vazam para a proxima entrada`() {
+        val (entries, _) = parse(
+            "#EXTINF:-1,A\n#EXTVLCOPT:http-user-agent=Diretiva\nhttp://s/a|User-Agent=Url\n" +
+                "#EXTINF:-1,B\nhttp://s/b\n",
+        )
+        assertEquals(mapOf("User-Agent" to "Url"), entries[0].headers)
+        assertEquals(emptyMap<String, String>(), entries[1].headers)
     }
 
     @Test

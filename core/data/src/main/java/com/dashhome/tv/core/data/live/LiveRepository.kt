@@ -2,7 +2,10 @@ package com.dashhome.tv.core.data.live
 
 import com.dashhome.tv.core.sources.m3u.ChannelNames
 import com.dashhome.tv.core.sources.m3u.M3uClient
+import com.dashhome.tv.core.sources.m3u.M3uEntry
 import com.dashhome.tv.core.sources.m3u.M3uException
+import com.dashhome.tv.core.sources.m3u.StreamHeaders
+import okio.BufferedSource
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamClient
 
@@ -83,6 +86,21 @@ class LiveRepository(
         url: String,
         validators: M3uClient.Validators?,
         onProgress: (Int) -> Unit = {},
+    ): M3uSyncResult = importM3u(onProgress) { onBatch ->
+        m3u.stream(url, validators, onBatch = onBatch)
+    }
+
+    /**
+     * Importa uma lista M3U que já está no aparelho (arquivo escolhido pelo usuário).
+     * Quem chama fecha [source].
+     * @throws M3uException com mensagem para o usuário.
+     */
+    suspend fun syncM3uFile(source: BufferedSource, onProgress: (Int) -> Unit = {}): M3uSyncResult =
+        importM3u(onProgress) { onBatch -> m3u.streamFrom(source, onBatch = onBatch) }
+
+    private suspend fun importM3u(
+        onProgress: (Int) -> Unit,
+        fetch: suspend (onBatch: suspend (List<M3uEntry>) -> Unit) -> M3uClient.Result,
     ): M3uSyncResult {
         dao.clearStaging()
         // Só os nomes dos grupos ficam em memória (poucas centenas), na ordem em que aparecem.
@@ -91,7 +109,7 @@ class LiveRepository(
         var read = 0
 
         val result = try {
-            m3u.stream(url, validators) { batch ->
+            fetch { batch ->
                 val channels = ArrayList<ChannelStagingEntity>(batch.size)
                 val sources = ArrayList<ChannelSourceStagingEntity>(batch.size)
                 for (entry in batch) {
@@ -110,7 +128,13 @@ class LiveRepository(
                         position = read,
                         hasArchive = false,
                     )
-                    sources += ChannelSourceStagingEntity(id, entry.url, name.quality, read)
+                    sources += ChannelSourceStagingEntity(
+                        channelId = id,
+                        url = entry.url,
+                        quality = name.quality,
+                        seq = read,
+                        headers = StreamHeaders.encode(entry.headers),
+                    )
                     read++
                 }
                 dao.insertM3uBatch(channels, sources)
@@ -151,8 +175,14 @@ class LiveRepository(
         }
     }
 
-    /** URLs de um canal de lista M3U, na ordem de preferência. */
-    suspend fun sourceUrls(channelId: Long): List<String> = dao.sourceUrls(channelId)
+    /** Fonte de um canal de lista M3U: URL e cabeçalhos HTTP (podem ter token: nunca em log). */
+    class ChannelSource(val url: String, val headers: Map<String, String>) {
+        override fun toString(): String = "ChannelSource(***)"
+    }
+
+    /** Fontes de um canal de lista M3U, na ordem de preferência (FHD, HD, SD, H.265, 4K). */
+    suspend fun sources(channelId: Long): List<ChannelSource> =
+        dao.sources(channelId).map { ChannelSource(it.url, StreamHeaders.decodeStored(it.headers)) }
 
     suspend fun categories(): List<CategoryEntity> = dao.categoriesWithChannels()
 

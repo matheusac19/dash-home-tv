@@ -9,9 +9,11 @@ import okio.BufferedSource
  * - BOM, CRLF, linhas em branco, `#EXTM3U` ausente;
  * - vírgula dentro de atributo (`group-title="Filmes, Séries"`) antes do nome;
  * - `#EXTGRP` como grupo quando não há `group-title`;
- * - diretivas no meio (`#EXTVLCOPT`, `#KODIPROP`): ignoradas;
+ * - `#EXTVLCOPT:http-user-agent=` / `http-referrer=` e `#KODIPROP:inputstream.adaptive.stream_headers=`
+ *   viram cabeçalhos do canal; outras diretivas são ignoradas (DRM fica de fora);
  * - `#EXTINF` sem URL antes do próximo `#EXTINF`: descartado;
- * - cabeçalhos estilo Kodi na URL (`url|User-Agent=...`): removidos.
+ * - cabeçalhos estilo Kodi na URL (`url|User-Agent=...&Referer=...`): saem da URL e vão para
+ *   [M3uEntry.headers] (só nomes permitidos, ver [StreamHeaders]).
  */
 class M3uParser(private val source: BufferedSource) {
 
@@ -22,6 +24,8 @@ class M3uParser(private val source: BufferedSource) {
     fun entries(): Sequence<M3uEntry> = sequence {
         var info: ExtInf? = null
         var extGroup: String? = null
+        // Cabeçalhos de diretivas valem para a próxima URL, venham antes ou depois do #EXTINF.
+        var pendingHeaders: Map<String, String> = emptyMap()
         var firstLine = true
         while (true) {
             var line = source.readUtf8Line() ?: break
@@ -39,11 +43,12 @@ class M3uParser(private val source: BufferedSource) {
                 }
                 line.startsWith("#EXTGRP:", ignoreCase = true) ->
                     extGroup = line.substring("#EXTGRP:".length).trim().ifEmpty { null }
-                line.startsWith("#") -> Unit
+                line.startsWith("#") -> pendingHeaders = pendingHeaders + directiveHeaders(line)
                 else -> {
-                    entry(line, info, extGroup)?.let { yield(it) }
+                    entry(line, info, extGroup, pendingHeaders)?.let { yield(it) }
                     info = null
                     extGroup = null
+                    pendingHeaders = emptyMap()
                 }
             }
         }
@@ -51,9 +56,20 @@ class M3uParser(private val source: BufferedSource) {
 
     private class ExtInf(val name: String, val attrs: Map<String, String>)
 
-    private fun entry(rawUrl: String, info: ExtInf?, extGroup: String?): M3uEntry? {
+    private fun entry(
+        rawUrl: String,
+        info: ExtInf?,
+        extGroup: String?,
+        directiveHeaders: Map<String, String>,
+    ): M3uEntry? {
         val url = rawUrl.substringBefore('|').trim()
         if (url.isEmpty()) return null
+        // Os da própria URL valem mais que os das diretivas.
+        val headers = if ('|' in rawUrl) {
+            directiveHeaders + StreamHeaders.parse(rawUrl.substringAfter('|'))
+        } else {
+            directiveHeaders
+        }
         val attrs = info?.attrs.orEmpty()
         val name = info?.name?.ifBlank { null }
             ?: attrs["tvg-name"]?.ifBlank { null }
@@ -66,6 +82,7 @@ class M3uParser(private val source: BufferedSource) {
             logo = attrs["tvg-logo"]?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) },
             tvgId = attrs["tvg-id"]?.trim()?.ifEmpty { null },
             number = attrs["tvg-chno"]?.trim()?.toIntOrNull()?.takeIf { it > 0 },
+            headers = headers,
         )
     }
 
@@ -74,6 +91,29 @@ class M3uParser(private val source: BufferedSource) {
         private val ATTR = Regex("""([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"""")
         private val VOD_EXTENSIONS =
             setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "m4v", "webm", "mpg", "mpeg")
+
+        private const val EXTVLCOPT = "#EXTVLCOPT:"
+        private const val KODIPROP = "#KODIPROP:"
+
+        /** Cabeçalhos de `#EXTVLCOPT` e `#KODIPROP`; qualquer outra diretiva dá mapa vazio. */
+        fun directiveHeaders(line: String): Map<String, String> {
+            when {
+                line.startsWith(EXTVLCOPT, ignoreCase = true) -> {
+                    val body = line.substring(EXTVLCOPT.length)
+                    val name = body.substringBefore('=', "").trim().lowercase().removePrefix("http-")
+                    return StreamHeaders.single(name, body.substringAfter('=', ""))
+                }
+                line.startsWith(KODIPROP, ignoreCase = true) -> {
+                    val body = line.substring(KODIPROP.length)
+                    val key = body.substringBefore('=', "").trim().lowercase()
+                    // stream_headers e manifest_headers; license_* (DRM) não entra.
+                    if (key.startsWith("inputstream.adaptive.") && key.endsWith("_headers")) {
+                        return StreamHeaders.parse(body.substringAfter('=', ""))
+                    }
+                }
+            }
+            return emptyMap()
+        }
 
         fun parseHeader(line: String): M3uHeader {
             val attrs = attributes(line)
