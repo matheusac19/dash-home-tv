@@ -23,8 +23,11 @@ Para medir a importação com milhares de canais sem depender de uma lista real,
    `https://raw.githubusercontent.com/matheusac19/dash-home-tv/main/ci/lista-grande.m3u.gz`
    Para a lista pequena compactada, troque o final por `lista-teste.m3u.gz`.
 3. Espere terminar. Na tela principal, o painel de memória (canto superior direito) ganha uma linha:
-   `Importação: 20000 canais em X s · pico PSS Y MB`
-4. Tire uma foto do painel. Esses dois números (tempo e pico de PSS) são o que queremos medir.
+   `Importação: 20000 canais em X s`
+   `Pico na importação: PSS Y MB (Java a · Nativo b)`
+   O pico é a maior leitura durante a importação; o PSS do topo do painel é o valor de agora.
+4. Tire uma foto do painel. O tempo e o pico (com a divisão entre Java e nativo) são o que queremos medir.
+   Tire outra uns 2 minutos depois, sem mexer: a memória do pico deve ser devolvida (o Nativo cai).
 5. Troque de canal algumas vezes e tire outra foto, para ver o PSS com o vídeo tocando.
 
 Em celular ou box com seletor de arquivos, também dá para baixar o `.gz` e usar "Escolher arquivo".

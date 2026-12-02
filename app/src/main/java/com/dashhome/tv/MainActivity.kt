@@ -389,7 +389,13 @@ class MainActivity : Activity(), PlayerManager.Listener {
             extraLine = {
                 listOfNotNull(
                     container.importer.lastImport?.let {
-                        getString(R.string.import_stats, it.channels, it.durationMs / 1000.0, it.peakPssKb / 1024)
+                        getString(R.string.import_stats, it.channels, it.durationMs / 1000.0) + "\n" +
+                            getString(
+                                R.string.import_peak,
+                                it.peakPssKb / 1024,
+                                it.peakJavaKb / 1024,
+                                it.peakNativeKb / 1024,
+                            )
                     },
                     player.lastFirstFrameMs?.let { getString(R.string.first_frame, it) },
                 ).joinToString("\n").ifEmpty { null }

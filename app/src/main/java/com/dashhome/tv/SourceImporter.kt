@@ -13,7 +13,6 @@ import com.dashhome.tv.core.sources.SourceLinks
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamAuthResult
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -38,7 +37,14 @@ class SourceImporter(private val context: Context, private val container: AppCon
     }
 
     /** Medição da última importação (só builds de diagnóstico; null nas demais). */
-    data class ImportStats(val channels: Int, val vodSkipped: Int, val durationMs: Long, val peakPssKb: Int)
+    data class ImportStats(
+        val channels: Int,
+        val vodSkipped: Int,
+        val durationMs: Long,
+        val peakPssKb: Int,
+        val peakJavaKb: Int,
+        val peakNativeKb: Int,
+    )
 
     @Volatile
     var lastImport: ImportStats? = null
@@ -204,12 +210,13 @@ class SourceImporter(private val context: Context, private val container: AppCon
     private suspend fun tracked(block: suspend () -> Outcome): Outcome {
         if (!BuildConfig.DIAGNOSTICS) return block()
         val startedAt = SystemClock.elapsedRealtime()
-        val peakKb = AtomicInteger(pssKb())
+        val peak = PeakPss()
+        peak.sample()
         val outcome = coroutineScope {
             val sampler = launch(Dispatchers.Default) {
                 while (isActive) {
                     delay(SAMPLE_MS)
-                    peakKb.accumulateAndGet(pssKb()) { a, b -> maxOf(a, b) }
+                    peak.sample()
                 }
             }
             try {
@@ -218,28 +225,50 @@ class SourceImporter(private val context: Context, private val container: AppCon
                 sampler.cancel()
             }
         }
-        peakKb.accumulateAndGet(pssKb()) { a, b -> maxOf(a, b) }
+        peak.sample()
         if (outcome is Outcome.Imported) {
+            val at = peak.snapshot()
             val stats = ImportStats(
                 channels = outcome.channels,
                 vodSkipped = outcome.vodSkipped,
                 durationMs = SystemClock.elapsedRealtime() - startedAt,
-                peakPssKb = peakKb.get(),
+                peakPssKb = at.totalKb,
+                peakJavaKb = at.javaKb,
+                peakNativeKb = at.nativeKb,
             )
             lastImport = stats
             Log.i(
                 TAG,
                 "import_stats canais=${stats.channels} vod_ignorados=${stats.vodSkipped} " +
-                    "duracao_ms=${stats.durationMs} pico_pss_kb=${stats.peakPssKb}",
+                    "duracao_ms=${stats.durationMs} pico_pss_kb=${stats.peakPssKb} " +
+                    "pico_java_kb=${stats.peakJavaKb} pico_nativo_kb=${stats.peakNativeKb}",
             )
         }
         return outcome
     }
 
-    private fun pssKb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss
+    /** A amostra de maior PSS vista durante a importação, com a parte que era Java e nativa. */
+    private class PeakPss {
+        data class Snapshot(val totalKb: Int, val javaKb: Int, val nativeKb: Int)
+
+        private var best = Snapshot(0, 0, 0)
+
+        @Synchronized
+        fun sample() {
+            val info = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+            if (info.totalPss > best.totalKb) {
+                best = Snapshot(info.totalPss, info.stat("summary.java-heap"), info.stat("summary.native-heap"))
+            }
+        }
+
+        @Synchronized
+        fun snapshot(): Snapshot = best
+
+        private fun Debug.MemoryInfo.stat(key: String): Int = getMemoryStat(key)?.toIntOrNull() ?: -1
+    }
 
     private companion object {
         const val TAG = "DashImport"
-        const val SAMPLE_MS = 500L
+        const val SAMPLE_MS = 250L
     }
 }
