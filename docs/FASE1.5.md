@@ -62,7 +62,7 @@ Ele também avisa se o fallback não aconteceu.
 ## Critérios de aceite (medir no box)
 | Critério | Como medir | Meta |
 |---|---|---|
-| Importação grande | Lista real com mais de 10 mil entradas: tempo e PSS de pico | sem crash; pico dentro do orçamento (≤ 110 MB) |
+| Importação grande | Lista real com mais de 10 mil entradas, ou a lista sintética de [LISTA-GRANDE.md](LISTA-GRANDE.md): tempo e PSS de pico | sem crash; pico dentro do orçamento (≤ 110 MB) |
 | Junção de versões | Canal com FHD/HD/SD na lista | aparece uma vez; troca de fonte funciona |
 | Atualizar sem mudança | "Atualizar lista" duas vezes seguidas | 2ª vez: "A lista não mudou" (se o servidor mandar ETag/Last-Modified) |
 | Link errado | Colar link de página, de repositório Kodi ou de `.zip` | mensagem explicando, sem crash |

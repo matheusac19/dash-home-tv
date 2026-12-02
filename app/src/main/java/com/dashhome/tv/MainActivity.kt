@@ -386,7 +386,14 @@ class MainActivity : Activity(), PlayerManager.Listener {
         stats.visibility = View.VISIBLE
         memoryProbe = MemoryProbe(
             context = this,
-            extraLine = { player.lastFirstFrameMs?.let { getString(R.string.first_frame, it) } },
+            extraLine = {
+                listOfNotNull(
+                    container.importer.lastImport?.let {
+                        getString(R.string.import_stats, it.channels, it.durationMs / 1000.0, it.peakPssKb / 1024)
+                    },
+                    player.lastFirstFrameMs?.let { getString(R.string.first_frame, it) },
+                ).joinToString("\n").ifEmpty { null }
+            },
             onSample = { stats.text = it },
         )
         CrashLog.consume(this)?.let { report ->

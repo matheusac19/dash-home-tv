@@ -145,4 +145,87 @@ fi
 player=$(grep -E "DashPlayer|DashCrash" "$OUT/logcat.txt" | tail -15)
 [ -n "$player" ] && annotate notice "Smoke: player" "$player"
 
+# 3) Lista grande: 20 mil canais + 10 mil filmes/séries inventados (ci/gerar_listas.py),
+#    servida compactada (.gz), como o usuário faria com uma lista real. Mede o tempo da
+#    importação e a memória no emulador (que é bem mais rápido que um box: limites folgados)
+#    e confere que o app continua vivo e abre um canal depois.
+BIG_CANAIS=20000
+BIG_VOD=10000
+BIG_AVISO_S=40
+BIG_LIMITE_S=120
+BIG_PSS_MAX_KB=$((110 * 1024))
+
+python3 ci/gerar_listas.py grande "$BIG_CANAIS" "$OUT/serve/grande.m3u.gz" --vod "$BIG_VOD" --gz > "$OUT/gerar.txt" 2>&1
+big_bytes=$(stat -c %s "$OUT/serve/grande.m3u.gz")
+
+adb shell am force-stop "$PKG"
+adb logcat -c
+adb shell am start -W -n "$PKG/.MainActivity" --es m3u_url "http://10.0.2.2:8765/grande.m3u.gz" > "$OUT/am-start-grande.txt" 2>&1
+stats_line=""
+for _ in $(seq 150); do
+  stats_line=$(adb logcat -d | grep "import_stats" | tail -1)
+  [ -n "$stats_line" ] && break
+  sleep 1
+done
+sleep 10 # a Home carrega as categorias e abre o primeiro canal
+adb shell input keyevent KEYCODE_CHANNEL_UP
+sleep 12
+
+adb logcat -d > "$OUT/logcat-grande.txt" 2>&1
+adb shell dumpsys meminfo "$PKG" > "$OUT/meminfo-grande.txt" 2>&1 || true
+adb exec-out screencap -p > "$OUT/tela-grande.png" 2>/dev/null || true
+PID=$(adb shell pidof "$PKG" | tr -d '\r')
+
+stat_of() { echo "$stats_line" | sed -n "s/.*$1=\([0-9]*\).*/\1/p"; }
+
+if [ -z "$stats_line" ]; then
+  annotate error "Smoke: lista grande" "A lista não terminou de importar em 150 s. $(grep -E "DashImport|DashMain" "$OUT/logcat-grande.txt" | tail -5)"
+  status=1
+else
+  big_canais=$(stat_of canais)
+  big_vod=$(stat_of vod_ignorados)
+  big_ms=$(stat_of duracao_ms)
+  big_peak_kb=$(stat_of pico_pss_kb)
+  big_s=$((${big_ms:-0} / 1000))
+  annotate notice "Smoke: lista grande" "Arquivo .gz de $((big_bytes / 1024)) KB. $stats_line"
+  if [ "$big_canais" != "$BIG_CANAIS" ]; then
+    annotate error "Smoke: lista grande" "Esperava $BIG_CANAIS canais e importou ${big_canais:-nenhum}"
+    status=1
+  fi
+  if [ "$big_vod" != "$BIG_VOD" ]; then
+    annotate error "Smoke: lista grande" "Esperava $BIG_VOD filmes/séries ignorados e contou ${big_vod:-nenhum}"
+    status=1
+  fi
+  if [ "$big_s" -gt "$BIG_LIMITE_S" ]; then
+    annotate error "Smoke: lista grande" "Importação levou ${big_s} s (limite ${BIG_LIMITE_S} s)"
+    status=1
+  elif [ "$big_s" -gt "$BIG_AVISO_S" ]; then
+    annotate warning "Smoke: lista grande" "Importação levou ${big_s} s (aviso a partir de ${BIG_AVISO_S} s)"
+  fi
+  if [ -n "$big_peak_kb" ] && [ "$big_peak_kb" -gt "$BIG_PSS_MAX_KB" ]; then
+    annotate warning "Smoke: lista grande" "Pico de PSS na importação: $((big_peak_kb / 1024)) MB (meta provisória: $((BIG_PSS_MAX_KB / 1024)) MB)"
+  fi
+fi
+
+big_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-grande.txt" | head -45)
+if [ -n "$big_crash" ]; then
+  annotate error "Smoke: lista grande (crash)" "$big_crash"
+  status=1
+fi
+if [ -z "$PID" ]; then
+  annotate error "Smoke: lista grande (processo)" "App NÃO está rodando depois de importar a lista grande"
+  status=1
+fi
+if [ "$(grep -c "first_frame_ms" "$OUT/logcat-grande.txt")" -lt 1 ]; then
+  annotate warning "Smoke: lista grande (vídeo)" "Nenhum canal mostrou vídeo depois da importação grande"
+fi
+
+big_summary=$(grep -A 12 "App Summary" "$OUT/meminfo-grande.txt")
+[ -n "$big_summary" ] && annotate notice "Smoke: meminfo depois da lista grande" "$big_summary"
+big_probe=$(grep "DashSpike" "$OUT/logcat-grande.txt" | tail -1)
+[ -n "$big_probe" ] && annotate notice "Smoke: sonda (lista grande)" "$big_probe"
+# Tamanho do banco (só funciona se a build permitir run-as).
+big_db=$(adb shell run-as "$PKG" ls -l databases 2>/dev/null | grep -E "\.db" | tr -d '\r')
+[ -n "$big_db" ] && annotate notice "Smoke: banco (lista grande)" "$big_db"
+
 exit $status

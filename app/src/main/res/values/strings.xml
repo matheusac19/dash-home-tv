@@ -40,4 +40,5 @@
     <string name="status_importing">Importando a lista de teste…</string>
     <string name="status_channel_failed">Canal indisponível (%1$s)</string>
     <string name="first_frame">1º frame: %1$d ms</string>
+    <string name="import_stats">Importação: %1$d canais em %2$.1f s · pico PSS %3$d MB</string>
 </resources>

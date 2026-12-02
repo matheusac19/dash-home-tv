@@ -2,6 +2,8 @@ package com.dashhome.tv
 
 import android.content.Context
 import android.net.Uri
+import android.os.Debug
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import com.dashhome.tv.core.data.account.AccountRepository
@@ -11,7 +13,12 @@ import com.dashhome.tv.core.sources.SourceLinks
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamAuthResult
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
@@ -30,6 +37,13 @@ class SourceImporter(private val context: Context, private val container: AppCon
         data class Error(val message: String) : Outcome
     }
 
+    /** Medição da última importação (só builds de diagnóstico; null nas demais). */
+    data class ImportStats(val channels: Int, val vodSkipped: Int, val durationMs: Long, val peakPssKb: Int)
+
+    @Volatile
+    var lastImport: ImportStats? = null
+        private set
+
     private val accounts get() = container.accounts
     private val live get() = container.live
 
@@ -37,7 +51,10 @@ class SourceImporter(private val context: Context, private val container: AppCon
      * @param link link da lista M3U, link `get.php` do Xtream ou endereço do servidor Xtream.
      * @param user/password só para Xtream; vazios = descobrir pelo link.
      */
-    suspend fun importLink(link: String, user: String, password: String, onStatus: (String) -> Unit): Outcome {
+    suspend fun importLink(link: String, user: String, password: String, onStatus: (String) -> Unit): Outcome =
+        tracked { resolveLink(link, user, password, onStatus) }
+
+    private suspend fun resolveLink(link: String, user: String, password: String, onStatus: (String) -> Unit): Outcome {
         val url = try {
             SourceLinks.parse(link)
         } catch (e: IllegalArgumentException) {
@@ -76,7 +93,10 @@ class SourceImporter(private val context: Context, private val container: AppCon
      * Importa uma lista M3U de um arquivo escolhido pelo usuário (pendrive, armazenamento).
      * O conteúdo vai para o banco; o arquivo não é lido de novo depois.
      */
-    suspend fun importFile(uri: Uri, onStatus: (String) -> Unit): Outcome {
+    suspend fun importFile(uri: Uri, onStatus: (String) -> Unit): Outcome =
+        tracked { readFile(uri, onStatus) }
+
+    private suspend fun readFile(uri: Uri, onStatus: (String) -> Unit): Outcome {
         onStatus(context.getString(R.string.login_reading_file))
         val name = displayName(uri)
         return try {
@@ -118,7 +138,9 @@ class SourceImporter(private val context: Context, private val container: AppCon
     }
 
     /** "Atualizar lista" da fonte atual. */
-    suspend fun refresh(onStatus: (String) -> Unit): Outcome =
+    suspend fun refresh(onStatus: (String) -> Unit): Outcome = tracked { refreshSource(onStatus) }
+
+    private suspend fun refreshSource(onStatus: (String) -> Unit): Outcome =
         when (val source = accounts.source()) {
             is AccountRepository.Source.Xtream -> syncXtream(source.account, onStatus)
             is AccountRepository.Source.M3u -> {
@@ -175,7 +197,49 @@ class SourceImporter(private val context: Context, private val container: AppCon
 
     private fun progress(count: Int) = context.getString(R.string.login_downloading_count, count)
 
+    /**
+     * Só nas builds de diagnóstico: mede a duração e o pico de PSS de uma importação.
+     * No box não há adb; o painel de memória mostra esta linha ([lastImport]).
+     */
+    private suspend fun tracked(block: suspend () -> Outcome): Outcome {
+        if (!BuildConfig.DIAGNOSTICS) return block()
+        val startedAt = SystemClock.elapsedRealtime()
+        val peakKb = AtomicInteger(pssKb())
+        val outcome = coroutineScope {
+            val sampler = launch(Dispatchers.Default) {
+                while (isActive) {
+                    delay(SAMPLE_MS)
+                    peakKb.accumulateAndGet(pssKb()) { a, b -> maxOf(a, b) }
+                }
+            }
+            try {
+                block()
+            } finally {
+                sampler.cancel()
+            }
+        }
+        peakKb.accumulateAndGet(pssKb()) { a, b -> maxOf(a, b) }
+        if (outcome is Outcome.Imported) {
+            val stats = ImportStats(
+                channels = outcome.channels,
+                vodSkipped = outcome.vodSkipped,
+                durationMs = SystemClock.elapsedRealtime() - startedAt,
+                peakPssKb = peakKb.get(),
+            )
+            lastImport = stats
+            Log.i(
+                TAG,
+                "import_stats canais=${stats.channels} vod_ignorados=${stats.vodSkipped} " +
+                    "duracao_ms=${stats.durationMs} pico_pss_kb=${stats.peakPssKb}",
+            )
+        }
+        return outcome
+    }
+
+    private fun pssKb(): Int = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss
+
     private companion object {
         const val TAG = "DashImport"
+        const val SAMPLE_MS = 500L
     }
 }
