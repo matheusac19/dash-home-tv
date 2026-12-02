@@ -31,7 +31,7 @@ kotlin {
 dependencies {
     api(project(":core:sources"))
     implementation(project(":core:security"))
-    implementation(libs.room.runtime)
+    api(libs.room.runtime) // DashDatabase (RoomDatabase) é criado no :app
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.kotlinx.coroutines.android)
