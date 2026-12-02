@@ -38,10 +38,19 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Testes unitários
-        run: gradle :core:security:testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --continue 2>&1 | tee testes.log
 
       - name: APK de medição
-        run: gradle :app:assembleMedicao --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleMedicao 2>&1 | tee apk.log
+
+      # Os logs exigem login de admin; as anotações aparecem na página do build.
+      - name: Erros de build/teste como anotações
+        if: failure()
+        run: python3 ci/gradle_annotations.py testes.log apk.log
 
       - name: Publicar APK
         uses: actions/upload-artifact@v6
@@ -81,12 +90,18 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Lint
-        run: gradle :app:lintMedicao
+        run: |
+          set -o pipefail
+          gradle :app:lintMedicao 2>&1 | tee lint.log
 
       # Os logs exigem login de admin; as anotações aparecem na página do build.
       - name: Problemas do lint como anotações
         if: always()
         run: python3 ci/lint_annotations.py
+
+      - name: Erros do Gradle no lint como anotações
+        if: failure()
+        run: python3 ci/gradle_annotations.py lint.log
 
       - name: Relatórios de lint
         if: always()
