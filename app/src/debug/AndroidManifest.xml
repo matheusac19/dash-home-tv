@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Só em debug: ícone também no launcher de celular, para testar fora da TV. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- Só em debug: ícone também no launcher de celular, para testar fora da TV.
+     O app continua sendo de TV: os avisos de lint de "app celular + TV" não se aplicam. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="MissingLeanbackSupport,MissingLeanbackLauncher,ImpliedTouchscreenHardware">
     <application>
         <activity
             android:name=".MainActivity"
