@@ -176,6 +176,24 @@ adb shell dumpsys meminfo "$PKG" > "$OUT/meminfo-grande.txt" 2>&1 || true
 adb exec-out screencap -p > "$OUT/tela-grande.png" 2>/dev/null || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 
+# Experimento do pico: a mesma importação com o app já aberto e uma só de leitura (sem gravar
+# no banco). Separa o custo da abertura do app, do leitor e do banco.
+wait_stats() { # $1 = rótulo, $2 = quantas linhas esperar
+  for _ in $(seq 150); do
+    [ "$(adb logcat -d | grep -c "import_stats rotulo=$1")" -ge "$2" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+adb shell am start -n "$PKG/.MainActivity" --es m3u_url "http://10.0.2.2:8765/grande.m3u.gz" > /dev/null 2>&1
+wait_stats link 2 || annotate warning "Smoke: lista grande" "A 2ª importação (app já aberto) não terminou"
+sleep 5
+adb shell am start -n "$PKG/.MainActivity" --es m3u_parse_url "http://10.0.2.2:8765/grande.m3u.gz" > /dev/null 2>&1
+wait_stats so_leitura 1 || annotate warning "Smoke: lista grande" "A leitura sem banco não terminou"
+sleep 3
+adb logcat -d > "$OUT/logcat-experimento.txt" 2>&1
+experiment=$(grep -o "import_stats rotulo=.*\|import_timeline rotulo=.*" "$OUT/logcat-experimento.txt" | tail -n +3)
+
 stat_of() { echo "$stats_line" | sed -n "s/.*$1=\([0-9]*\).*/\1/p"; }
 
 if [ -z "$stats_line" ]; then
@@ -231,7 +249,9 @@ Linha do tempo (PSS/Java/nativo em MB):
 $big_timeline
 Memória depois da importação:
 $big_summary
-$big_probe"
+$big_probe
+Experimento (2ª importação com o app aberto; leitura sem banco):
+$experiment"
 fi
 
 exit $status

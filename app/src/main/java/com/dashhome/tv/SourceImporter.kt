@@ -10,6 +10,7 @@ import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.LiveRepository
 import com.dashhome.tv.core.sources.SourceException
 import com.dashhome.tv.core.sources.SourceLinks
+import com.dashhome.tv.core.sources.m3u.M3uClient
 import com.dashhome.tv.core.sources.xtream.XtreamAccount
 import com.dashhome.tv.core.sources.xtream.XtreamAuthResult
 import java.io.IOException
@@ -58,7 +59,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
      * @param user/password só para Xtream; vazios = descobrir pelo link.
      */
     suspend fun importLink(link: String, user: String, password: String, onStatus: (String) -> Unit): Outcome =
-        tracked { resolveLink(link, user, password, onStatus) }
+        tracked("link") { resolveLink(link, user, password, onStatus) }
 
     private suspend fun resolveLink(link: String, user: String, password: String, onStatus: (String) -> Unit): Outcome {
         val url = try {
@@ -100,7 +101,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
      * O conteúdo vai para o banco; o arquivo não é lido de novo depois.
      */
     suspend fun importFile(uri: Uri, onStatus: (String) -> Unit): Outcome =
-        tracked { readFile(uri, onStatus) }
+        tracked("arquivo") { readFile(uri, onStatus) }
 
     private suspend fun readFile(uri: Uri, onStatus: (String) -> Unit): Outcome {
         onStatus(context.getString(R.string.login_reading_file))
@@ -146,7 +147,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
     }
 
     /** "Atualizar lista" da fonte atual. */
-    suspend fun refresh(onStatus: (String) -> Unit): Outcome = tracked { refreshSource(onStatus) }
+    suspend fun refresh(onStatus: (String) -> Unit): Outcome = tracked("atualizar") { refreshSource(onStatus) }
 
     private suspend fun refreshSource(onStatus: (String) -> Unit): Outcome =
         when (val source = accounts.source()) {
@@ -209,7 +210,23 @@ class SourceImporter(private val context: Context, private val container: AppCon
      * Só nas builds de diagnóstico: mede a duração e o pico de PSS de uma importação.
      * No box não há adb; o painel de memória mostra esta linha ([lastImport]).
      */
-    private suspend fun tracked(block: suspend () -> Outcome): Outcome {
+    /**
+     * Só diagnóstico (smoke test): lê a lista inteira sem gravar nada no banco, para separar o
+     * custo de memória do leitor do custo do banco.
+     */
+    suspend fun parseOnlyForDiagnostics(url: String): Outcome = tracked("so_leitura") {
+        onPhase(LiveRepository.PHASE_READ)
+        try {
+            when (val r = container.m3u.stream(url, validators = null) { }) {
+                is M3uClient.Result.Done -> Outcome.Imported(r.live, r.vod)
+                M3uClient.Result.NotModified -> Outcome.NotModified
+            }
+        } catch (e: SourceException) {
+            Outcome.Error(e.message.orEmpty())
+        }
+    }
+
+    private suspend fun tracked(label: String, block: suspend () -> Outcome): Outcome {
         if (!BuildConfig.DIAGNOSTICS) return block()
         val startedAt = SystemClock.elapsedRealtime()
         phase = "inicio"
@@ -242,12 +259,12 @@ class SourceImporter(private val context: Context, private val container: AppCon
             lastImport = stats
             Log.i(
                 TAG,
-                "import_stats canais=${stats.channels} vod_ignorados=${stats.vodSkipped} " +
+                "import_stats rotulo=$label canais=${stats.channels} vod_ignorados=${stats.vodSkipped} " +
                     "duracao_ms=${stats.durationMs} pico_pss_kb=${stats.peakPssKb} " +
                     "pico_java_kb=${stats.peakJavaKb} pico_nativo_kb=${stats.peakNativeKb}",
             )
             // Linha do tempo (MB: PSS/Java/nativo e a etapa), para achar onde está o pico.
-            Log.i(TAG, "import_timeline ${peak.timeline()}")
+            Log.i(TAG, "import_timeline rotulo=$label ${peak.timeline()}")
         }
         return outcome
     }

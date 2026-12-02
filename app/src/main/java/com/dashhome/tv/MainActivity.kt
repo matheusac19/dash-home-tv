@@ -156,6 +156,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
             Log.i(TAG, "Stream de diagnóstico: ${UrlRedactor.redact(url)}")
             player.playLive(url)
         }
+        // Smoke test: importar de novo com o app já aberto (compara com a importação a frio).
+        intent.diagnosticImportUrl()?.let { url -> if (!importing) importForDiagnostics(url) }
+        intent.diagnosticParseUrl()?.let { url -> scope.launch { container.importer.parseOnlyForDiagnostics(url) } }
     }
 
     // ---------- Canais ----------
@@ -439,6 +442,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private fun Intent.diagnosticImportUrl(): String? =
         if (BuildConfig.DIAGNOSTICS) getStringExtra(EXTRA_IMPORT_URL)?.takeIf { it.isNotBlank() } else null
 
+    private fun Intent.diagnosticParseUrl(): String? =
+        if (BuildConfig.DIAGNOSTICS) getStringExtra(EXTRA_PARSE_URL)?.takeIf { it.isNotBlank() } else null
+
     private fun Intent.diagnosticUrl(): String? =
         if (BuildConfig.DIAGNOSTICS) getStringExtra(EXTRA_STREAM_URL)?.takeIf { it.isNotBlank() } else null
 
@@ -452,6 +458,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val TAG = "DashMain"
         const val EXTRA_STREAM_URL = "stream_url"
         const val EXTRA_IMPORT_URL = "m3u_url"
+        const val EXTRA_PARSE_URL = "m3u_parse_url"
         const val ID_REFRESH = -1L
         const val ID_LOGOUT = -2L
         const val CATEGORY_DEBOUNCE_MS = 200L
