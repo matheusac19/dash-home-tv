@@ -53,6 +53,13 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // O CI lê o XML e publica os problemas como anotações (ci/lint_annotations.py).
+        xmlReport = true
+        htmlReport = true
+        checkDependencies = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
