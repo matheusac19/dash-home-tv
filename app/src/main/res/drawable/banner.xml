@@ -1,17 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Banner provisório do launcher (320x180). Trocar pela arte final. -->
+<!-- Banner do launcher da TV (320x180): o mesmo desenho do ícone, centralizado no fundo azul.
+     Coordenadas do SVG 512x512 reduzidas para 0,55 (o desenho ocupa ~150 de altura). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
     <path
-        android:fillColor="#101820"
+        android:fillColor="#052862"
         android:pathData="M0,0h320v180h-320z" />
-    <path
-        android:fillColor="#2E7DFF"
-        android:pathData="M40,50h240a10,10 0,0 1,10 10v60a10,10 0,0 1,-10 10h-240a10,10 0,0 1,-10 -10v-60a10,10 0,0 1,10 -10z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M145,70l35,20l-35,20z" />
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateX="28.5"
+        android:translateY="-48">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M228,182A28,22 0,0 1,284 182Z" />
+        <path
+            android:pathData="M256,170L206,118M256,170L306,118"
+            android:strokeWidth="10"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M144,314L144,374Q144,382 152,382L360,382Q368,382 368,374L368,190Q368,182 360,182L152,182Q144,182 144,190L144,250"
+            android:strokeWidth="14"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="butt"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M196.23,257L207.45,212L283.45,212C322.11,212 345.64,243.34 336,282C326.36,320.66 287.21,352 248.55,352L172.55,352L183.77,307L211.77,307L207.53,324L255.53,324C278.72,324 302.22,305.2 308,282C313.78,258.8 299.67,240 276.47,240L228.47,240L224.23,257Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M117.24,269L223.24,269L216.76,295L110.76,295Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M242,258L284,282L242,306Z"
+            android:strokeWidth="5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineJoin="round" />
+    </group>
 </vector>
