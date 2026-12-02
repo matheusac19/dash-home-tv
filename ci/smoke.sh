@@ -29,8 +29,27 @@ if ! adb install -r "$APK" > "$OUT/install.txt" 2>&1; then
   exit 1
 fi
 
+status=0
+
+# 1) Sem conta: o app deve ir para a tela de login sem cair.
 adb logcat -c
-adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start.txt" 2>&1
+adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start-login.txt" 2>&1
+sleep 15
+adb logcat -d > "$OUT/logcat-login.txt" 2>&1
+login_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-login.txt" | head -45)
+focus=$(adb shell dumpsys window | grep -m 1 "mCurrentFocus" | tr -d '')
+if [ -n "$login_crash" ]; then
+  annotate error "Smoke: login (crash)" "$login_crash"
+  status=1
+else
+  annotate notice "Smoke: login" "Sem conta: abriu sem crash. $focus"
+fi
+adb shell am force-stop "$PKG"
+
+# 2) Stream de diagnóstico (só builds debug/medicao): mede player e memória.
+TEST_URL="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+adb logcat -c
+adb shell am start -W -n "$PKG/.MainActivity" --es stream_url "$TEST_URL" > "$OUT/am-start.txt" 2>&1
 sleep "$WAIT_S"
 
 adb logcat -d > "$OUT/logcat.txt" 2>&1
@@ -38,7 +57,6 @@ adb shell dumpsys meminfo "$PKG" > "$OUT/meminfo.txt" 2>&1 || true
 adb exec-out screencap -p > "$OUT/tela.png" 2>/dev/null || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 
-status=0
 
 crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat.txt" | head -45)
 if [ -n "$crash" ]; then
@@ -59,7 +77,7 @@ summary=$(grep -A 12 "App Summary" "$OUT/meminfo.txt")
 probe=$(grep "DashSpike" "$OUT/logcat.txt" | tail -1)
 [ -n "$probe" ] && annotate notice "Smoke: sonda" "$probe"
 
-player=$(grep -E "DashPlayer|DashCrash" "$OUT/logcat.txt" | tail -12)
+player=$(grep -E "DashPlayer|DashCrash|first_frame" "$OUT/logcat.txt" | tail -12)
 [ -n "$player" ] && annotate notice "Smoke: player" "$player"
 
 exit $status

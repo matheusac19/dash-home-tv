@@ -19,7 +19,12 @@ import java.util.concurrent.TimeUnit
  * mostra o mesmo "App Summary" do `dumpsys meminfo` (Java, Nativo, Código, Gráficos, PSS total),
  * o pico de PSS e a memória livre do sistema. Também registra no logcat (tag [TAG]).
  */
-class MemoryProbe(context: Context, private val onSample: (String) -> Unit) {
+class MemoryProbe(
+    context: Context,
+    /** Linha extra no painel (ex.: tempo até o 1º frame). Chamada fora da thread principal. */
+    private val extraLine: () -> String? = { null },
+    private val onSample: (String) -> Unit,
+) {
 
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(ActivityManager::class.java)
@@ -82,6 +87,7 @@ class MemoryProbe(context: Context, private val onSample: (String) -> Unit) {
             append(" · Gráficos ${graphicsKb.mb()} MB\n")
             append("Sistema: livre $availMemMb de $totalMemMb MB · memoryClass $memClass MB\n")
             append("lowRam $lowRam · memória apertada $memoryConstrained")
+            extraLine()?.let { append('\n').append(it) }
         }
         mainHandler.post { onSample(text) }
     }

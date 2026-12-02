@@ -1,5 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Dash Home TV</string>
+
+    <!-- Login -->
+    <string name="login_subtitle">Entre com a sua conta Xtream Codes</string>
+    <string name="login_server_hint">Servidor (ex.: http://servidor:8080)</string>
+    <string name="login_user_hint">Usuário</string>
+    <string name="login_password_hint">Senha</string>
+    <string name="login_submit">Entrar</string>
+    <string name="login_note">Dica: dá para colar no campo Servidor o link da lista M3U do Xtream (get.php?username=…&amp;password=…). Usuário e senha são lidos dele.</string>
+    <string name="login_checking">Verificando a conta…</string>
+    <string name="login_downloading">Conta OK. Baixando a lista de canais…</string>
+    <string name="login_downloading_count">Baixando canais… %1$d</string>
+    <string name="login_invalid">Usuário ou senha incorretos.</string>
+    <string name="login_expired">A conta está expirada.</string>
+    <string name="login_inactive">A conta não está ativa (%1$s).</string>
+    <string name="login_sync_failed">Conta OK, mas a lista falhou: %1$s</string>
+
+    <!-- Home -->
+    <string name="row_categories">Categorias</string>
     <string name="row_channels">Canais</string>
+    <string name="action_refresh">Atualizar lista</string>
+    <string name="action_refresh_hint">Baixar os canais de novo</string>
+    <string name="action_logout">Sair da conta</string>
+    <string name="action_logout_hint">Apaga a conta deste aparelho</string>
+    <string name="channel_number">Canal %1$d</string>
+    <string name="status_no_channels">Nenhum canal. Use “Atualizar lista”.</string>
+    <string name="status_syncing">Atualizando a lista…</string>
+    <string name="status_syncing_count">Atualizando… %1$d canais</string>
+    <string name="status_synced">Lista atualizada: %1$d canais</string>
+    <string name="status_channel_failed">Canal indisponível (%1$s)</string>
+    <string name="first_frame">1º frame: %1$d ms</string>
 </resources>

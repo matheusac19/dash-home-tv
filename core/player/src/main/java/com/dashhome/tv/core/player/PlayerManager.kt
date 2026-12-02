@@ -2,6 +2,9 @@ package com.dashhome.tv.core.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
 import androidx.annotation.OptIn
@@ -10,11 +13,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.dashhome.tv.core.security.UrlRedactor
+import okhttp3.Call
 
 /**
  * Dono da ÚNICA instância de ExoPlayer do app.
@@ -25,7 +29,16 @@ import com.dashhome.tv.core.security.UrlRedactor
  * Deve ser usado só na thread principal.
  */
 @OptIn(UnstableApi::class)
-class PlayerManager(context: Context) {
+class PlayerManager(context: Context, private val callFactory: Call.Factory) {
+
+    /** Eventos para a UI (thread principal). */
+    interface Listener {
+        /** Primeiro quadro exibido; [elapsedMs] desde o pedido de reprodução. */
+        fun onFirstFrame(elapsedMs: Long) {}
+
+        /** Todas as fontes do item falharam. */
+        fun onAllSourcesFailed(errorCode: String) {}
+    }
 
     private val appContext = context.applicationContext
 
@@ -35,20 +48,63 @@ class PlayerManager(context: Context) {
      */
     val isMemoryConstrained: Boolean = detectMemoryConstrained(appContext)
 
-    private var player: ExoPlayer? = null
+    var listener: Listener? = null
 
-    /** URL em reprodução. Só em memória; nunca logar sem [UrlRedactor]. */
-    var currentUrl: String? = null
+    /** Tempo até o 1º frame da última troca de canal (ms), ou null se ainda não houve. */
+    @Volatile
+    var lastFirstFrameMs: Long? = null
         private set
 
-    private val errorLogger = object : Player.Listener {
+    private var player: ExoPlayer? = null
+
+    // Fontes alternativas do item atual (ex.: .ts e depois .m3u8). Só em memória.
+    private var sources: List<String> = emptyList()
+    private var sourceIndex = 0
+    private var requestedAt = 0L
+    private var waitingFirstFrame = false
+
+    // Recuperação de erros no meio da reprodução (engasgos de rede são comuns em IPTV).
+    private val retryHandler = Handler(Looper.getMainLooper())
+    private val retryCurrentSource = Runnable { if (sources.isNotEmpty()) prepareSource(fresh = false) }
+    private var currentSourceRendered = false
+    private var retriesOnSource = 0
+
+    private val playerListener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            currentSourceRendered = true
+            retriesOnSource = 0
+            if (!waitingFirstFrame) return
+            waitingFirstFrame = false
+            val elapsed = SystemClock.elapsedRealtime() - requestedAt
+            lastFirstFrameMs = elapsed
+            Log.i(TAG, "first_frame_ms=$elapsed fonte=${sourceIndex + 1}/${sources.size}")
+            listener?.onFirstFrame(elapsed)
+        }
+
         override fun onPlayerError(error: PlaybackException) {
-            Log.w(TAG, "Erro de reprodução ${error.errorCodeName} em ${UrlRedactor.redact(currentUrl)}")
-            // Não passar a exceção ao Log: as mensagens da cadeia podem conter a URL completa.
-            var cause: Throwable? = error
-            while (cause != null) {
-                Log.w(TAG, "  causa: ${cause.javaClass.simpleName}: ${UrlRedactor.redactIn(cause.message)}")
-                cause = cause.cause
+            logError(error)
+            val exo = player ?: return
+            when {
+                // HLS ao vivo: o player ficou atrás da janela. Volta ao ponto ao vivo, mesma fonte.
+                error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
+                    Log.i(TAG, "Atrás da janela ao vivo; voltando ao ponto ao vivo")
+                    exo.seekToDefaultPosition()
+                    exo.prepare()
+                }
+                // A fonte já mostrou vídeo: provável engasgo de rede. Tenta a mesma fonte de novo.
+                currentSourceRendered && retriesOnSource < RETRY_DELAYS_MS.size -> {
+                    val delay = RETRY_DELAYS_MS[retriesOnSource++]
+                    Log.i(TAG, "Nova tentativa $retriesOnSource/${RETRY_DELAYS_MS.size} em ${delay}ms")
+                    retryHandler.removeCallbacks(retryCurrentSource)
+                    retryHandler.postDelayed(retryCurrentSource, delay)
+                }
+                // Falhou antes de mostrar vídeo (ou esgotou as tentativas): próxima fonte.
+                sourceIndex + 1 < sources.size -> {
+                    sourceIndex++
+                    Log.i(TAG, "Tentando fonte alternativa ${sourceIndex + 1}/${sources.size}")
+                    prepareSource(fresh = true)
+                }
+                else -> listener?.onAllSourcesFailed(error.errorCodeName)
             }
         }
     }
@@ -60,14 +116,12 @@ class PlayerManager(context: Context) {
             // Box Android 7 com HEVC instável: se o decoder primário falhar, tenta o próximo.
             .setEnableDecoderFallback(true)
 
-        val http = DefaultHttpDataSource.Factory()
-            // Servidores IPTV costumam redirecionar entre http e https.
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(TIMEOUT_MS)
-            .setReadTimeoutMs(TIMEOUT_MS)
+        // Mesmo cliente HTTP da API Xtream: um pool de conexões só, redirects http<->https.
+        val http = OkHttpDataSource.Factory(callFactory)
+        val dataSource = DefaultDataSource.Factory(appContext, http)
 
         val exo = ExoPlayer.Builder(appContext, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(LoadControlProfiles.live(isMemoryConstrained))
             .build()
 
@@ -76,7 +130,7 @@ class PlayerManager(context: Context) {
             .setViewportSizeToPhysicalDisplaySize(appContext, /* viewportOrientationMayChange = */ false)
             .build()
 
-        exo.addListener(errorLogger)
+        exo.addListener(playerListener)
         return exo
     }
 
@@ -88,9 +142,34 @@ class PlayerManager(context: Context) {
         player?.clearVideoSurfaceView(surfaceView)
     }
 
-    /** Toca um stream ao vivo reaproveitando a instância (zapping sem recriar o player). */
-    fun playLive(url: String) {
-        currentUrl = url
+    /**
+     * Toca um item ao vivo reaproveitando a instância (zapping sem recriar o player).
+     * @param urls fontes em ordem de preferência; se uma falhar, tenta a próxima.
+     */
+    fun playLive(urls: List<String>) {
+        require(urls.isNotEmpty()) { "Nenhuma fonte para tocar" }
+        sources = urls
+        startFromFirstSource()
+    }
+
+    fun playLive(url: String) = playLive(listOf(url))
+
+    private fun startFromFirstSource() {
+        retryHandler.removeCallbacks(retryCurrentSource)
+        sourceIndex = 0
+        // O tempo até o 1º frame conta desde o pedido, incluindo trocas de fonte.
+        requestedAt = SystemClock.elapsedRealtime()
+        waitingFirstFrame = true
+        prepareSource(fresh = true)
+    }
+
+    /** @param fresh true = fonte nova (zera as tentativas); false = nova tentativa da mesma fonte. */
+    private fun prepareSource(fresh: Boolean) {
+        if (fresh) {
+            currentSourceRendered = false
+            retriesOnSource = 0
+        }
+        val url = sources[sourceIndex]
         Log.i(TAG, "Tocando ${UrlRedactor.redact(url)} (memoriaApertada=$isMemoryConstrained)")
         obtain().apply {
             setMediaItem(MediaItem.fromUri(url))
@@ -99,21 +178,47 @@ class PlayerManager(context: Context) {
         }
     }
 
+    /** Recomeça o item atual do início das fontes (ex.: ao voltar do segundo plano). */
+    fun resume() {
+        if (sources.isNotEmpty()) startFromFirstSource()
+    }
+
+    val hasItem: Boolean get() = sources.isNotEmpty()
+
     /** Para e libera decoders e buffers, mantendo a instância para retomar depois. */
     fun stop() {
+        retryHandler.removeCallbacks(retryCurrentSource)
+        waitingFirstFrame = false
         player?.stop()
     }
 
     /** Libera tudo. Usar quando o app está sendo encerrado. */
     fun release() {
+        retryHandler.removeCallbacks(retryCurrentSource)
         player?.release()
         player = null
-        currentUrl = null
+        sources = emptyList()
+    }
+
+    private fun logError(error: PlaybackException) {
+        Log.w(
+            TAG,
+            "Erro de reprodução ${error.errorCodeName} na fonte ${sourceIndex + 1}/${sources.size}: " +
+                UrlRedactor.redact(sources.getOrNull(sourceIndex)),
+        )
+        // Não passar a exceção ao Log: as mensagens da cadeia podem conter a URL completa.
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            Log.w(TAG, "  causa: ${cause.javaClass.simpleName}: ${UrlRedactor.redactIn(cause.message)}")
+            cause = cause.cause
+        }
     }
 
     companion object {
         private const val TAG = "DashPlayer"
-        private const val TIMEOUT_MS = 8_000
+
+        /** Esperas entre novas tentativas da mesma fonte após um erro no meio da reprodução. */
+        private val RETRY_DELAYS_MS = longArrayOf(1_000, 3_000)
 
         /** Até ~1,5 GB de RAM total tratamos como aparelho de 1 GB (hipótese a validar na medição). */
         private const val CONSTRAINED_TOTAL_MEM_BYTES = 1536L * 1024 * 1024

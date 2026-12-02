@@ -2,11 +2,41 @@ package com.dashhome.tv
 
 import android.app.Application
 import android.util.Log
+import com.dashhome.tv.core.data.DashDatabase
+import com.dashhome.tv.core.data.account.AccountRepository
+import com.dashhome.tv.core.data.live.LiveRepository
+import com.dashhome.tv.core.player.Media3Logging
 import com.dashhome.tv.core.player.PlayerManager
+import com.dashhome.tv.core.security.CredentialStore
+import com.dashhome.tv.core.sources.xtream.XtreamClient
+import java.util.concurrent.TimeUnit
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 
-/** DI manual: um único container, sem custo de startup. */
+/** DI manual: um único container, criado sob demanda, sem custo de startup. */
 class AppContainer(app: Application) {
-    val player = PlayerManager(app)
+
+    /** Um cliente HTTP para tudo (API Xtream e streams): um pool de conexões só. */
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor(
+                Interceptor { chain ->
+                    chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+                },
+            )
+            .build()
+    }
+
+    val player by lazy { PlayerManager(app, httpClient) }
+    val accounts by lazy { AccountRepository(app, CredentialStore(app)) }
+    val xtream by lazy { XtreamClient(httpClient) }
+    val live by lazy { LiveRepository(DashDatabase.create(app).liveDao(), xtream) }
+
+    private companion object {
+        val USER_AGENT = "DashHomeTV/${BuildConfig.VERSION_NAME} (Android TV)"
+    }
 }
 
 class DashApplication : Application() {
@@ -15,12 +45,13 @@ class DashApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (BuildConfig.MEMORY_PROBE) CrashLog.install(this)
+        if (BuildConfig.DIAGNOSTICS) CrashLog.install(this)
+        Media3Logging.install(verbose = BuildConfig.DIAGNOSTICS)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Fase 0: só registra, para a medição. Na Fase 2 limpa o cache de imagens aqui.
-        if (BuildConfig.MEMORY_PROBE) Log.i(MemoryProbe.TAG, "onTrimMemory level=$level")
+        // Por enquanto só registra. Na Fase 2 limpa o cache de imagens aqui.
+        if (BuildConfig.DIAGNOSTICS) Log.i(MemoryProbe.TAG, "onTrimMemory level=$level")
     }
 }

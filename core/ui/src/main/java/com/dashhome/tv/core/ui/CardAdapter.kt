@@ -17,7 +17,9 @@ data class CardItem(
  * IDs estáveis para o RecyclerView reaproveitar views e preservar o foco.
  */
 class CardAdapter(
-    private val items: List<CardItem>,
+    val items: List<CardItem>,
+    /** true = card baixo, só com título (ex.: categorias). */
+    private val compact: Boolean = false,
     private val onClick: (CardItem) -> Unit,
 ) : RecyclerView.Adapter<CardAdapter.Holder>() {
 
@@ -30,7 +32,8 @@ class CardAdapter(
     override fun getItemCount(): Int = items.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.dash_card, parent, false)
+        val layout = if (compact) R.layout.dash_card_compact else R.layout.dash_card
+        val view = LayoutInflater.from(parent.context).inflate(layout, parent, false)
         view.onFocusChangeListener = FocusScale
         return Holder(view)
     }
@@ -38,13 +41,13 @@ class CardAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         holder.title.text = item.title
-        holder.subtitle.text = item.subtitle
+        holder.subtitle?.text = item.subtitle
         holder.itemView.setOnClickListener { onClick(item) }
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.dash_card_title)
-        val subtitle: TextView = view.findViewById(R.id.dash_card_subtitle)
+        val subtitle: TextView? = view.findViewById(R.id.dash_card_subtitle)
     }
 }
 
