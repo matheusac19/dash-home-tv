@@ -1,0 +1,67 @@
+# Compila o app num servidor do GitHub (esta máquina não tem JDK/Android SDK).
+# Cada push na main gera o APK "medicao" para download na aba Actions.
+name: Build Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # O projeto ainda não tem gradlew/jar do wrapper; usamos a mesma versão
+      # declarada em gradle/wrapper/gradle-wrapper.properties.
+      - name: Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Testes unitários
+        run: gradle :core:security:testDebugUnitTest --stacktrace
+
+      - name: APK de medição
+        run: gradle :app:assembleMedicao --stacktrace
+
+      - name: Publicar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashhome-medicao-${{ github.run_number }}
+          path: app/build/outputs/apk/medicao/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # Depois do APK, para que um aviso de lint não impeça o download.
+      - name: Lint
+        run: gradle :app:lintMedicao
+
+      - name: Relatórios (testes e lint)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorios-${{ github.run_number }}
+          path: |
+            **/build/reports/
+            **/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,28 @@
+[versions]
+agp = "8.9.1"
+kotlin = "2.1.20"
+coreKtx = "1.16.0"
+annotationExperimental = "1.4.1"
+media3 = "1.6.1"
+leanback = "1.0.0"
+recyclerview = "1.4.0"
+junit = "4.13.2"
+
+# Projeto
+compileSdk = "35"
+targetSdk = "35"
+minSdk = "24"
+
+[libraries]
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-annotation-experimental = { module = "androidx.annotation:annotation-experimental", version.ref = "annotationExperimental" }
+androidx-leanback = { module = "androidx.leanback:leanback", version.ref = "leanback" }
+androidx-recyclerview = { module = "androidx.recyclerview:recyclerview", version.ref = "recyclerview" }
+media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
