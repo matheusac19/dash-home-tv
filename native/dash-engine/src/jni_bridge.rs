@@ -5,7 +5,9 @@
 
 #![cfg(feature = "jni")]
 
-use jni::objects::{JClass, JString};
+use std::collections::HashSet;
+
+use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jlong, jobjectArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -253,6 +255,90 @@ pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeImpor
         );
         count as jint
     })
+}
+
+/// Lê um `String[]` Java (null = sem filtro). Tamanho limitado para não estourar a memória.
+fn read_string_array(env: &mut JNIEnv, arr: &JObjectArray, max: usize) -> Option<Vec<String>> {
+    if arr.is_null() {
+        return None;
+    }
+    let len = env.get_array_length(arr).ok()?.max(0) as usize;
+    let mut out = Vec::with_capacity(len.min(max));
+    for i in 0..len.min(max) {
+        let Ok(obj) = env.get_object_array_element(arr, i as i32) else {
+            continue;
+        };
+        let js = JString::from(obj);
+        if !js.is_null() {
+            if let Ok(s) = env.get_string(&js) {
+                out.push(s.into());
+            }
+        }
+        // Milhares de IDs: sem liberar, a tabela de referências locais da JVM estoura.
+        let _ = env.delete_local_ref(js);
+    }
+    Some(out)
+}
+
+const MAX_EPG_IDS: usize = 50_000;
+
+/// Baixa o XMLTV de `url` em streaming e troca o guia inteiro. Devolve quantos programas
+/// entraram, ou -1 se o download falhou (o guia antigo fica).
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeRefreshXmltv(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    window_start: jlong,
+    window_end: jlong,
+    allowed_ids: JObjectArray,
+) -> jint {
+    guard(-1, || {
+        let Some(url) = read_jstring(&mut env, url) else {
+            return -1;
+        };
+        let allowed: Option<HashSet<String>> =
+            read_string_array(&mut env, &allowed_ids, MAX_EPG_IDS).map(|v| v.into_iter().collect());
+        let engine = global_engine();
+        match epg::fetch_xmltv(&url, &engine.dns, window_start, window_end, allowed.as_ref(), epg::MAX_PROGRAMS) {
+            Ok((map, total)) => {
+                engine.epg.replace_all(map);
+                total.min(i32::MAX as usize) as jint
+            }
+            Err(_) => -1,
+        }
+    })
+}
+
+/// Baixa a grade oficial da Pluto TV dos canais pedidos (`pluto.<id>`) e troca o guia inteiro.
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeRefreshPlutoGuide(
+    mut env: JNIEnv,
+    _class: JClass,
+    channel_ids: JObjectArray,
+    start_epoch: jlong,
+    hours: jint,
+) -> jint {
+    guard(-1, || {
+        let ids = read_string_array(&mut env, &channel_ids, MAX_EPG_IDS).unwrap_or_default();
+        let engine = global_engine();
+        let hours = hours.clamp(1, 24) as u32;
+        match pluto::fetch_pluto_guide(&engine.dns, &ids, start_epoch, hours, epg::MAX_PROGRAMS) {
+            Ok((map, total)) => {
+                engine.epg.replace_all(map);
+                total.min(i32::MAX as usize) as jint
+            }
+            Err(_) => -1,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeClearEpg(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    guard((), || global_engine().epg.clear())
 }
 
 #[no_mangle]

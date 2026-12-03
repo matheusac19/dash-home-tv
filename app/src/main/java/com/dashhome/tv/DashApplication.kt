@@ -88,6 +88,7 @@ class AppContainer(app: Application) {
     val m3u by lazy { M3uClient(httpClient) }
     val live by lazy { LiveRepository(DashDatabase.create(app).liveDao(), xtream, m3u) }
     val importer by lazy { SourceImporter(app, this) }
+    val epg by lazy { EpgRefresher(this) }
 
     private val logosLazy = lazy {
         val res = app.resources

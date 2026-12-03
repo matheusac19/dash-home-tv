@@ -79,6 +79,35 @@
             android:text="@string/login_open_engine" />
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/settings_epg_title"
+            android:textColor="@android:color/white"
+            android:textSize="20sp" />
+
+        <EditText
+            android:id="@+id/login_epg"
+            style="@style/Dash.LoginField"
+            android:autofillHints="url"
+            android:hint="@string/settings_epg_hint"
+            android:imeOptions="actionDone"
+            android:inputType="textUri" />
+
+        <Button
+            android:id="@+id/login_save_epg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_epg_save" />
+
+        <Button
+            android:id="@+id/login_erase"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/settings_erase" />
+
+        <TextView
             android:id="@+id/login_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

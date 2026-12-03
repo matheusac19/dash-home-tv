@@ -13,6 +13,8 @@ data class CardItem(
     val subtitle: String,
     /** Logo do canal (só nos cartões grandes). */
     val logoUrl: String? = null,
+    /** ID do canal no guia de programação, se houver. */
+    val epgId: String? = null,
 )
 
 /**
@@ -28,6 +30,8 @@ class CardAdapter(
     private val logos: LogoLoader? = null,
     /** Segurar OK (ou toque longo). Devolve true se tratou. */
     private val onLongClick: ((CardItem) -> Boolean)? = null,
+    /** Texto extra calculado na hora de desenhar (ex.: programa no ar); null = só o subtítulo. */
+    private val detail: ((CardItem) -> String?)? = null,
     private val onClick: (CardItem) -> Unit,
 ) : RecyclerView.Adapter<CardAdapter.Holder>() {
 
@@ -50,6 +54,11 @@ class CardAdapter(
         notifyItemRangeInserted(start, more.size)
     }
 
+    /** Redesenha todos os cartões (ex.: o guia mudou). Mesmos IDs: o foco não se perde. */
+    fun refreshDetails() {
+        if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size, PAYLOAD_DETAIL)
+    }
+
     fun update(item: CardItem) {
         val index = indexOf(item.id)
         if (index < 0) return
@@ -68,10 +77,28 @@ class CardAdapter(
         return Holder(view)
     }
 
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        // Só o texto do guia mudou: não recarrega a logo (evita piscar).
+        if (payloads.isNotEmpty() && payloads.all { it === PAYLOAD_DETAIL }) {
+            bindSubtitle(holder, items[position])
+        } else {
+            onBindViewHolder(holder, position)
+        }
+    }
+
+    private fun bindSubtitle(holder: Holder, item: CardItem) {
+        val extra = detail?.invoke(item)
+        holder.subtitle?.text = when {
+            extra.isNullOrEmpty() -> item.subtitle
+            item.subtitle.isEmpty() -> extra
+            else -> "${item.subtitle} · $extra"
+        }
+    }
+
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         holder.title.text = item.title
-        holder.subtitle?.text = item.subtitle
+        bindSubtitle(holder, item)
         holder.itemView.setOnClickListener { onClick(item) }
         holder.itemView.setOnLongClickListener(onLongClick?.let { handler -> View.OnLongClickListener { handler(item) } })
         holder.itemView.isLongClickable = onLongClick != null
@@ -102,6 +129,8 @@ class CardAdapter(
         }
     }
 }
+
+private val PAYLOAD_DETAIL = Any()
 
 /** Foco leve: só escala (sem sombra/elevação, que custam GPU em hardware fraco). */
 private object FocusScale : View.OnFocusChangeListener {

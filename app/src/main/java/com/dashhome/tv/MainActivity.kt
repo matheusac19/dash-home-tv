@@ -5,6 +5,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.format.DateFormat
+import android.text.style.RelativeSizeSpan
 import android.util.Log
 import android.view.KeyEvent
 import android.view.SurfaceView
@@ -71,6 +75,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private var zapJob: Job? = null
     private var playJob: Job? = null
     private var syncJob: Job? = null
+    private var epgJob: Job? = null
 
     // ---------- Fileira de canais (paginada) ----------
     private var pendingRow: RowKey? = null
@@ -141,6 +146,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
             if (container.forceHlsProxy) R.string.action_proxy_on else R.string.action_proxy_auto,
         )
         actionAdapter?.update(CardItem(ID_PROXY, proxyLabel, ""))
+        handler.removeCallbacks(epgTick)
+        handler.post(epgTick)
         when {
             url != null -> player.playLive(url)
             currentChannel != null -> player.resume()
@@ -150,6 +157,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
     }
 
     override fun onStop() {
+        handler.removeCallbacks(epgTick)
         if (::surfaceView.isInitialized) {
             memoryProbe?.stop()
             // Em segundo plano, libera decoders e buffers: o sistema precisa dessa memória.
@@ -394,6 +402,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 cards.map(::toCardItem),
                 logos = container.logos,
                 onLongClick = ::onChannelLongClick,
+                detail = ::epgNow,
                 onClick = ::onChannelClicked,
             )
             channelAdapter = adapter
@@ -429,7 +438,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             card.number?.let { getString(R.string.channel_number, it) },
             if (card.favorite) getString(R.string.favorite_mark) else null,
         ).joinToString(" · ")
-        return CardItem(card.streamId, card.name, subtitle, card.iconUrl)
+        return CardItem(card.streamId, card.name, subtitle, card.iconUrl, card.epgChannelId)
     }
 
     private fun onChannelClicked(card: CardItem) {
@@ -490,6 +499,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
                     shownRow = null
                     loadCategories()
                     showImported(outcome)
+                    refreshEpg(force = true)
                 }
                 SourceImporter.Outcome.NotModified ->
                     showStatus(getString(R.string.status_not_modified), autoHide = true)
@@ -516,6 +526,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             shownRow = null
             loadCategories()
             startInitialChannel()
+            refreshEpg(force = true)
         }
     }
 
@@ -675,6 +686,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 -> {
                     overlay.visibility = View.VISIBLE
+                    channelAdapter?.refreshDetails()
                     if (channelRow.adapter != null) channelRow.requestFocus() else categoryRow.requestFocus()
                     return true
                 }
@@ -683,10 +695,61 @@ class MainActivity : Activity(), PlayerManager.Listener {
         return super.onKeyDown(keyCode, event)
     }
 
+    // ---------- Guia (EPG) ----------
+
+    /** Programa no ar para o cartão (consulta rápida ao guia em memória do motor). */
+    private fun epgNow(card: CardItem): String? =
+        card.epgId?.let { NativeEngine.getNowNext(it)?.nowTitle }
+
+    /** Atualiza o guia se a fonte mudou ou se passou o prazo; [force] = lista nova. */
+    private fun refreshEpg(force: Boolean = false) {
+        if (!force && epgJob?.isActive == true) return
+        epgJob = scope.launch {
+            if (container.epg.refreshIfStale(force)) {
+                channelAdapter?.refreshDetails()
+                val channel = currentChannel
+                if (channel != null && banner.visibility == View.VISIBLE) showBanner(channel)
+            }
+        }
+    }
+
+    /** A cada minuto: o programa no ar muda; o guia em si só baixa de novo quando vence. */
+    private val epgTick = object : Runnable {
+        override fun run() {
+            refreshEpg()
+            if (overlay.visibility == View.VISIBLE) channelAdapter?.refreshDetails()
+            handler.postDelayed(this, EPG_TICK_MS)
+        }
+    }
+
+    private fun clock(epochSeconds: Long): String =
+        DateFormat.getTimeFormat(this).format(java.util.Date(epochSeconds * 1000L))
+
     // ---------- Mensagens ----------
 
     private fun showBanner(channel: ChannelEntity) {
-        banner.text = channel.number?.let { "$it · ${channel.name}" } ?: channel.name
+        val head = channel.number?.let { "$it · ${channel.name}" } ?: channel.name
+        val guide = channel.epgChannelId?.let { NativeEngine.getNowNext(it) }
+        banner.text = if (guide == null) {
+            head
+        } else {
+            val text = SpannableStringBuilder(head)
+            val guideStart = text.length
+            guide.nowTitle?.let { title ->
+                text.append('\n').append(
+                    guide.nowStopEpoch?.let { getString(R.string.epg_now_until, title, clock(it)) }
+                        ?: getString(R.string.epg_now, title),
+                )
+            }
+            guide.nextTitle?.let { title ->
+                text.append('\n').append(
+                    guide.nextStartEpoch?.let { getString(R.string.epg_next_at, clock(it), title) }
+                        ?: getString(R.string.epg_next, title),
+                )
+            }
+            text.setSpan(RelativeSizeSpan(0.72f), guideStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text
+        }
         banner.visibility = View.VISIBLE
         handler.removeCallbacks(hideBanner)
         handler.postDelayed(hideBanner, BANNER_MS)
@@ -823,6 +886,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val ID_PROXY = -5L
         const val CATEGORY_DEBOUNCE_MS = 200L
         const val BANNER_MS = 3_000L
+        const val EPG_TICK_MS = 60_000L
         const val STATUS_MS = 4_000L
 
         /** Cartões por página da fileira de canais e quão perto do fim busca a próxima. */

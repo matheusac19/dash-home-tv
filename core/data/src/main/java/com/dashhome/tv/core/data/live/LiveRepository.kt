@@ -219,6 +219,8 @@ class LiveRepository(
 
     suspend fun favoriteCards(): List<ChannelCard> = dao.favoriteCards(MAX_FAVORITES)
 
+    suspend fun epgChannelIds(): List<String> = dao.epgChannelIds()
+
     suspend fun recentCards(): List<ChannelCard> = dao.recentCards(MAX_RECENTS)
 
     /** Há favorito com canal na lista atual? (A categoria "Favoritos" só aparece nesse caso.) */

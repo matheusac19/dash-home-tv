@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::dns::DnsResolver;
+use crate::epg::{parse_xmltv_timestamp, truncate_word_safe, EpgProgram, ProgramMap};
 use crate::http_client::get_streaming;
 use crate::stream_utils::{percent_decode, percent_encode, ParsedUrl};
 
@@ -286,6 +287,153 @@ pub fn fetch_pluto_m3u(dns: &DnsResolver) -> Result<String, String> {
         .map_err(|e| format!("Erro ao ler guia Pluto TV: {e}"))?;
 
     build_pluto_m3u_from_json(&ch_body, &cat_names, &session.stitcher_base, &session.device_id)
+}
+
+/// Canais por pedido de grade: ~15 KB de JSON por canal em 12 h, então ~600 KB por pedido.
+const GUIDE_BATCH: usize = 40;
+const GUIDE_MAX_BODY: usize = 4 * 1024 * 1024;
+/// Prefixo do `tvg-id` que [`build_pluto_m3u_from_json`] grava em cada canal Pluto.
+pub const PLUTO_EPG_PREFIX: &str = "pluto.";
+
+/// Baixa a grade oficial da Pluto TV (`/v2/guide/timelines`) para os canais pedidos, a partir de
+/// `start_epoch` por `hours` horas. Os programas saem com o canal `pluto.<id>`, o mesmo `tvg-id`
+/// da lista, para a Home achar "Agora / A seguir" sem casamento por nome.
+pub fn fetch_pluto_guide(
+    dns: &DnsResolver,
+    channel_ids: &[String],
+    start_epoch: i64,
+    hours: u32,
+    max_programs: usize,
+) -> Result<(ProgramMap, usize), String> {
+    // Só IDs no formato da Pluto (hex): nada de texto livre na URL.
+    let ids: Vec<&str> = channel_ids
+        .iter()
+        .map(|id| id.strip_prefix(PLUTO_EPG_PREFIX).unwrap_or(id))
+        .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .collect();
+    if ids.is_empty() {
+        return Ok((ProgramMap::new(), 0));
+    }
+
+    let session = obtain_session("", DEFAULT_DEVICE_ID, true, dns)?;
+    let headers = pluto_headers(Some(&session.token));
+    let start = format_iso8601_hour(start_epoch);
+    let duration_min = hours.clamp(1, 24) * 60;
+
+    let mut map = ProgramMap::new();
+    let mut total = 0usize;
+    let mut failures = 0usize;
+    for batch in ids.chunks(GUIDE_BATCH) {
+        let url = format!(
+            "{}/v2/guide/timelines?start={}&channelIds={}&duration={}",
+            session.channels_base,
+            start,
+            batch.join("%2C"),
+            duration_min
+        );
+        let body = match get_streaming(&url, &headers, dns) {
+            Ok(resp) if resp.status == 200 => resp.read_to_string_limited(GUIDE_MAX_BODY).ok(),
+            _ => None,
+        };
+        let Some(body) = body else {
+            failures += 1;
+            continue;
+        };
+        let room = max_programs.saturating_sub(total);
+        total += parse_pluto_timelines(&body, &mut map, room);
+        if total >= max_programs {
+            break;
+        }
+    }
+    if total == 0 && failures > 0 {
+        return Err("Guia Pluto TV indisponível".to_string());
+    }
+    Ok((map, total))
+}
+
+/// Lê o JSON de `/v2/guide/timelines` (`data[].channelId` + `timelines[]`) para o mapa do guia.
+pub fn parse_pluto_timelines(json: &str, map: &mut ProgramMap, max_programs: usize) -> usize {
+    let Ok(parsed) = parse_json(json) else {
+        return 0;
+    };
+    let Some(channels) = parsed.get("data").and_then(|v| v.as_array()) else {
+        return 0;
+    };
+    let mut added = 0usize;
+    for ch in channels {
+        let Some(id) = ch.get("channelId").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(timelines) = ch.get("timelines").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let key = format!("{PLUTO_EPG_PREFIX}{id}");
+        for t in timelines {
+            if added >= max_programs {
+                return added;
+            }
+            let start = t.get("start").and_then(|v| v.as_str()).and_then(parse_iso8601_utc);
+            let stop = t.get("stop").and_then(|v| v.as_str()).and_then(parse_iso8601_utc);
+            let (Some(start), Some(stop)) = (start, stop) else {
+                continue;
+            };
+            let title = t.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if title.is_empty() || stop <= start {
+                continue;
+            }
+            let description = t
+                .get("episode")
+                .and_then(|e| e.get("description"))
+                .and_then(|v| v.as_str())
+                .filter(|d| !d.eq_ignore_ascii_case("no info available"))
+                .unwrap_or("");
+            map.entry(key.clone()).or_default().push(EpgProgram {
+                channel: key.clone(),
+                title: truncate_word_safe(title, 120),
+                description: truncate_word_safe(description.trim(), 200),
+                start,
+                stop,
+            });
+            added += 1;
+        }
+    }
+    added
+}
+
+/// `2026-12-03T12:00:00.000Z` (ou sem milissegundos) → epoch UTC.
+fn parse_iso8601_utc(raw: &str) -> Option<i64> {
+    let b = raw.as_bytes();
+    if b.len() < 19 || !raw.is_ascii() || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' {
+        return None;
+    }
+    // Reaproveita o parser do XMLTV: "YYYYMMDDHHMMSS" UTC.
+    let compact = format!(
+        "{}{}{}{}{}{}",
+        &raw[0..4],
+        &raw[5..7],
+        &raw[8..10],
+        &raw[11..13],
+        &raw[14..16],
+        &raw[17..19]
+    );
+    parse_xmltv_timestamp(&compact)
+}
+
+/// Epoch → `YYYY-MM-DDTHH:00:00.000Z` (arredonda para a hora cheia).
+fn format_iso8601_hour(epoch: i64) -> String {
+    let days = epoch.div_euclid(86_400);
+    let hour = epoch.rem_euclid(86_400) / 3_600;
+    // Inverso de `days_from_civil` (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:00:00.000Z")
 }
 
 /// Constrói `#EXTM3U` a partir do JSON de `/v2/guide/channels` e mapa de categorias.
@@ -769,5 +917,52 @@ mod tests {
         assert!(m3u.contains(
             "https://cfd.prd.pluto.tv/v2/stitch/hls/channel/5f120e94a5714d00074576a1/master.m3u8?deviceId=44319783-8c70-4536-a9be-cc7de27ba2f5"
         ));
+    }
+    #[test]
+    fn reads_pluto_timelines_with_the_list_channel_key() {
+        let json = r#"{"data":[{"channelId":"5f12","channelSlug":"x","timelines":[
+            {"start":"2026-12-03T12:00:00.000Z","stop":"2026-12-03T15:03:45.000Z","title":"Cine Sucessos",
+             "episode":{"description":"no info available"}},
+            {"start":"2026-12-03T15:03:45.000Z","stop":"2026-12-03T17:04:45.000Z","title":"Carga Explosiva 3",
+             "episode":{"description":"Frank Martin é obrigado a conduzir Valentina."}},
+            {"start":"quebrado","stop":"2026-12-03T17:04:45.000Z","title":"Sem hora"}
+        ]}]}"#;
+        let mut map = ProgramMap::new();
+        assert_eq!(parse_pluto_timelines(json, &mut map, 100), 2);
+        let list = &map["pluto.5f12"];
+        assert_eq!(list[0].description, "");
+        assert_eq!(list[1].title, "Carga Explosiva 3");
+        assert!(list[1].description.starts_with("Frank Martin é"));
+        assert_eq!(list[1].start, parse_xmltv_timestamp("20261203150345").unwrap());
+        let mut capped = ProgramMap::new();
+        assert_eq!(parse_pluto_timelines(json, &mut capped, 1), 1);
+    }
+
+    #[test]
+    fn formats_the_guide_start_hour_in_utc() {
+        let t = parse_xmltv_timestamp("20261203154512 +0000").unwrap();
+        assert_eq!(format_iso8601_hour(t), "2026-12-03T15:00:00.000Z");
+        let t = parse_xmltv_timestamp("20240229235959 +0000").unwrap();
+        assert_eq!(format_iso8601_hour(t), "2024-02-29T23:00:00.000Z");
+        assert_eq!(parse_iso8601_utc("2026-12-03T15:00:00Z"), parse_xmltv_timestamp("20261203150000"));
+        assert_eq!(parse_iso8601_utc("2026-12-03 15:00"), None);
+    }
+
+    /// Rede real: `cargo test pluto_guide_live -- --ignored`.
+    #[test]
+    #[ignore]
+    fn pluto_guide_live() {
+        let dns = DnsResolver::new(vec![]);
+        let m3u = fetch_pluto_m3u(&dns).unwrap();
+        let ids: Vec<String> = m3u
+            .lines()
+            .filter_map(|l| l.split("tvg-id=\"").nth(1)?.split('"').next().map(String::from))
+            .take(60)
+            .collect();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let (map, total) = fetch_pluto_guide(&dns, &ids, now - 3600, 12, 10_000).unwrap();
+        println!("{} canais, {total} programas", map.len());
+        assert!(total > 0);
+        assert!(map.keys().all(|k| k.starts_with("pluto.")));
     }
 }

@@ -164,6 +164,22 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
     }
 
     /**
+     * Link de guia (XMLTV) digitado nas Configurações. Tem prioridade sobre o guia indicado pela
+     * lista. Cifrado: links de guia costumam levar usuário e senha. Sobrevive à troca de lista.
+     */
+    var epgOverride: String?
+        get() = credentials.get(KEY_EPG_OVERRIDE)?.takeIf { it.isNotBlank() }
+        set(value) {
+            credentials.put(KEY_EPG_OVERRIDE, value?.trim()?.takeIf { it.isNotEmpty() })
+        }
+
+    /** "Apagar lista e conta": tira tudo (fonte, guia e preferências da lista) deste aparelho. */
+    fun eraseAll() {
+        logout()
+        credentials.put(KEY_EPG_OVERRIDE, null)
+    }
+
+    /**
      * Extensões de stream a tentar no Xtream, em ordem. TS primeiro (menor latência no live);
      * HLS como alternativa se o TS falhar ou não for permitido.
      */
@@ -198,5 +214,6 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         const val KEY_ETAG = "m3u_etag"
         const val KEY_LAST_MODIFIED = "m3u_last_modified"
         const val KEY_PUBLIC_FREE = "public_free"
+        const val KEY_EPG_OVERRIDE = "epg_override"
     }
 }

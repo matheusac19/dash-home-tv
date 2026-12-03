@@ -2,9 +2,13 @@
 //! (conversão otimizada de `EPGManager` e `getID_EPG` do BrazucaPlay, mais parser XMLTV em streaming).
 
 use std::collections::{HashMap, HashSet};
-use std::io::BufRead;
-use std::sync::RwLock;
+use std::io::{self, BufRead, BufReader, Read};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use flate2::read::MultiGzDecoder;
+
+use crate::dns::DnsResolver;
+use crate::http_client::get_streaming;
 use crate::text::{decode_html_entities, remove_accents};
 
 /// Programa na grade de EPG (timestamps Unix em segundos UTC).
@@ -24,10 +28,22 @@ pub struct NowNext {
     pub next: Option<EpgProgram>,
 }
 
+/// Teto de programas na memória (todas as fontes somadas). ~300 bytes cada: ~24 MB no pior caso.
+pub const MAX_PROGRAMS: usize = 80_000;
+/// Um `<programme>` maior que isto é descartado (entrada malformada ou sem fechamento).
+const MAX_BLOCK_BYTES: usize = 16 * 1024;
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_DESC_CHARS: usize = 200;
+const PROGRAMME_OPEN: &[u8] = b"<programme";
+const PROGRAMME_CLOSE: &[u8] = b"</programme>";
+
+/// Programas agrupados por canal, cada lista ordenada por `start`.
+pub type ProgramMap = HashMap<String, Vec<EpgProgram>>;
+
 /// Armazenamento leve de EPG em memória, ordenado por horário de início por canal.
 #[derive(Default)]
 pub struct EpgStore {
-    by_channel: RwLock<HashMap<String, Vec<EpgProgram>>>,
+    by_channel: RwLock<ProgramMap>,
 }
 
 impl EpgStore {
@@ -35,30 +51,61 @@ impl EpgStore {
         Self::default()
     }
 
-    /// Insere programas e mantém cada canal ordenado por `start` ascendente (sem duplicatas).
+    // Um pânico com o lock na mão não pode desligar o guia pelo resto da sessão.
+    fn read_map(&self) -> RwLockReadGuard<'_, ProgramMap> {
+        self.by_channel.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_map(&self) -> RwLockWriteGuard<'_, ProgramMap> {
+        self.by_channel.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Insere programas e mantém ordenados (sem duplicatas) só os canais que receberam algo.
     pub fn upsert_programs(&self, programs: Vec<EpgProgram>) {
-        let Ok(mut map) = self.by_channel.write() else {
-            return;
-        };
+        let mut grouped = ProgramMap::new();
         for p in programs {
-            let entry = map.entry(p.channel.clone()).or_default();
-            entry.push(p);
+            grouped.entry(p.channel.clone()).or_default().push(p);
         }
-        for list in map.values_mut() {
-            list.sort_by_key(|p| (p.start, p.stop));
-            list.dedup_by(|a, b| a.start == b.start && a.stop == b.stop && a.title == b.title);
+        self.merge(grouped);
+    }
+
+    /// Junta um mapa já agrupado ao guia atual.
+    pub fn merge(&self, incoming: ProgramMap) {
+        let mut map = self.write_map();
+        for (channel, programs) in incoming {
+            let list = map.entry(channel).or_default();
+            list.extend(programs);
+            sort_and_dedup(list);
         }
+    }
+
+    /// Troca o guia inteiro de uma vez: quem consulta nunca vê o guia pela metade.
+    pub fn replace_all(&self, mut incoming: ProgramMap) {
+        for list in incoming.values_mut() {
+            sort_and_dedup(list);
+        }
+        let old = std::mem::replace(&mut *self.write_map(), incoming);
+        drop(old); // libera o guia antigo fora do lock
+    }
+
+    pub fn program_count(&self) -> usize {
+        self.read_map().values().map(Vec::len).sum()
+    }
+
+    pub fn channel_count(&self) -> usize {
+        self.read_map().len()
     }
 
     /// Lista até `limit` programas ainda não encerrados (`stop > now_epoch`) para um canal.
     pub fn list_for_channel(&self, channel: &str, now_epoch: i64, limit: usize) -> Vec<EpgProgram> {
-        let Ok(map) = self.by_channel.read() else {
-            return Vec::new();
-        };
+        let map = self.read_map();
         let Some(list) = map.get(channel) else {
             return Vec::new();
         };
-        list.iter()
+        // Lista ordenada por início: pula direto para perto de "agora".
+        let from = list.partition_point(|p| p.stop <= now_epoch);
+        list[from..]
+            .iter()
             .filter(|p| p.stop > now_epoch)
             .take(limit)
             .cloned()
@@ -89,9 +136,7 @@ impl EpgStore {
 
     /// Lista programas de um canal dentro do intervalo `[start_epoch, stop_epoch]`.
     pub fn list_interval(&self, channel: &str, start_epoch: i64, stop_epoch: i64) -> Vec<EpgProgram> {
-        let Ok(map) = self.by_channel.read() else {
-            return Vec::new();
-        };
+        let map = self.read_map();
         let Some(list) = map.get(channel) else {
             return Vec::new();
         };
@@ -103,9 +148,7 @@ impl EpgStore {
 
     /// Expurga programas encerrados antes de `cutoff_epoch` para manter RAM mínima.
     pub fn purge_before(&self, cutoff_epoch: i64) -> usize {
-        let Ok(mut map) = self.by_channel.write() else {
-            return 0;
-        };
+        let mut map = self.write_map();
         let mut removed = 0;
         map.retain(|_, list| {
             let before = list.len();
@@ -117,70 +160,157 @@ impl EpgStore {
     }
 
     pub fn clear(&self) {
-        if let Ok(mut map) = self.by_channel.write() {
-            map.clear();
-        }
+        let old = std::mem::take(&mut *self.write_map());
+        drop(old);
     }
 
-    /// Importa um stream XMLTV filtrando já na leitura pela janela `[window_start, window_end]`
-    /// e (opcionalmente) por um conjunto de canais permitidos. Nunca carrega o DOM inteiro.
-    pub fn import_xmltv<R: BufRead>(
+    /// Importa um stream XMLTV e junta ao guia atual. Veja [`parse_xmltv`].
+    pub fn import_xmltv<R: Read>(
         &self,
-        mut reader: R,
+        reader: R,
         window_start: i64,
         window_end: i64,
         allowed_channels: Option<&HashSet<String>>,
     ) -> usize {
-        let mut line = String::new();
-        let mut in_programme = false;
-        let mut buf = String::new();
-        let mut batch: Vec<EpgProgram> = Vec::with_capacity(256);
-        let mut total = 0usize;
-
-        while let Ok(n) = reader.read_line(&mut line) {
-            if n == 0 {
-                break;
-            }
-            if !in_programme {
-                if let Some(pos) = line.find("<programme") {
-                    in_programme = true;
-                    buf.clear();
-                    buf.push_str(&line[pos..]);
-                    if buf.contains("</programme>") {
-                        if let Some(prog) = parse_programme_block(&buf, window_start, window_end, allowed_channels) {
-                            batch.push(prog);
-                            total += 1;
-                        }
-                        in_programme = false;
-                        buf.clear();
-                    }
-                }
-            } else {
-                buf.push_str(&line);
-                if buf.contains("</programme>") {
-                    if let Some(prog) = parse_programme_block(&buf, window_start, window_end, allowed_channels) {
-                        batch.push(prog);
-                        total += 1;
-                    }
-                    in_programme = false;
-                    buf.clear();
-                } else if buf.len() > 16 * 1024 {
-                    // Proteção contra entrada malformada sem fechamento.
-                    in_programme = false;
-                    buf.clear();
-                }
-            }
-            if batch.len() >= 256 {
-                self.upsert_programs(std::mem::take(&mut batch));
-            }
-            line.clear();
-        }
-
-        if !batch.is_empty() {
-            self.upsert_programs(batch);
-        }
+        let room = MAX_PROGRAMS.saturating_sub(self.program_count());
+        let (map, total) = parse_xmltv(reader, window_start, window_end, allowed_channels, room);
+        self.merge(map);
         total
     }
+}
+
+/// Teto do XMLTV já descompactado: protege contra "bomba" de compressão e download sem fim.
+const MAX_XMLTV_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Baixa um XMLTV (texto ou `.gz`, detectado pelos bytes `1f 8b`, não pelo nome) e lê em
+/// streaming: o arquivo nunca fica inteiro na memória nem atravessa a JNI como `String`.
+pub fn fetch_xmltv(
+    url: &str,
+    dns: &DnsResolver,
+    window_start: i64,
+    window_end: i64,
+    allowed_channels: Option<&HashSet<String>>,
+    max_programs: usize,
+) -> Result<(ProgramMap, usize), String> {
+    let resp = get_streaming(url, &[], dns).map_err(|e| format!("Falha ao baixar o guia: {e}"))?;
+    if resp.status != 200 {
+        return Err(format!("Guia retornou HTTP {}", resp.status));
+    }
+    Ok(parse_xmltv_maybe_gzip(resp, window_start, window_end, allowed_channels, max_programs))
+}
+
+/// Lê um XMLTV que pode vir compactado em gzip (um ou mais membros).
+pub fn parse_xmltv_maybe_gzip<R: Read>(
+    reader: R,
+    window_start: i64,
+    window_end: i64,
+    allowed_channels: Option<&HashSet<String>>,
+    max_programs: usize,
+) -> (ProgramMap, usize) {
+    let mut reader = BufReader::with_capacity(32 * 1024, reader);
+    let gzip = reader.fill_buf().map(|b| b.starts_with(&[0x1f, 0x8b])).unwrap_or(false);
+    if gzip {
+        let plain = MultiGzDecoder::new(reader).take(MAX_XMLTV_BYTES);
+        parse_xmltv(plain, window_start, window_end, allowed_channels, max_programs)
+    } else {
+        let plain = reader.take(MAX_XMLTV_BYTES);
+        parse_xmltv(plain, window_start, window_end, allowed_channels, max_programs)
+    }
+}
+
+fn sort_and_dedup(list: &mut Vec<EpgProgram>) {
+    list.sort_by_key(|p| (p.start, p.stop));
+    list.dedup_by(|a, b| a.start == b.start && a.stop == b.stop && a.title == b.title);
+}
+
+/// Lê um XMLTV em streaming e devolve os programas da janela `[window_start, window_end]`
+/// (e, se houver, só dos canais permitidos), no máximo `max_programs`.
+///
+/// Varre bytes num buffer rolante em vez de linhas: guias gerados numa linha só (comum) não
+/// viram uma `String` gigante, e acento em Latin-1 não interrompe a leitura (cada bloco é
+/// convertido com `from_utf8_lossy`). A memória fica em ~`MAX_BLOCK_BYTES` + 32 KB.
+pub fn parse_xmltv<R: Read>(
+    mut reader: R,
+    window_start: i64,
+    window_end: i64,
+    allowed_channels: Option<&HashSet<String>>,
+    max_programs: usize,
+) -> (ProgramMap, usize) {
+    let mut map = ProgramMap::new();
+    let mut total = 0usize;
+    let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+    let mut chunk = vec![0u8; 32 * 1024];
+
+    'read: loop {
+        // Consome todos os blocos completos que já estão no buffer.
+        loop {
+            let Some(start) = find_bytes(&buf, PROGRAMME_OPEN) else {
+                // Guarda só o finalzinho: a abertura pode ter vindo partida entre dois pedaços.
+                let keep = buf.len().min(PROGRAMME_OPEN.len() - 1);
+                buf.drain(..buf.len() - keep);
+                break;
+            };
+            let close = find_bytes(&buf[start..], PROGRAMME_CLOSE);
+            // Outra abertura antes do fechamento: a primeira ficou órfã e é descartada.
+            let inner_from = start + PROGRAMME_OPEN.len();
+            let inner_to = close.map_or(buf.len(), |rel| start + rel);
+            if inner_from < inner_to {
+                if let Some(inner) = find_bytes(&buf[inner_from..inner_to], PROGRAMME_OPEN) {
+                    buf.drain(..inner_from + inner);
+                    continue;
+                }
+            }
+            match close {
+                Some(rel) => {
+                    let end = start + rel + PROGRAMME_CLOSE.len();
+                    let block = String::from_utf8_lossy(&buf[start..end]);
+                    if let Some(prog) =
+                        parse_programme_block(&block, window_start, window_end, allowed_channels)
+                    {
+                        map.entry(prog.channel.clone()).or_default().push(prog);
+                        total += 1;
+                        if total >= max_programs {
+                            break 'read;
+                        }
+                    }
+                    buf.drain(..end);
+                }
+                None if buf.len() - start > MAX_BLOCK_BYTES => {
+                    // Bloco sem fechamento: pula esta abertura e segue procurando.
+                    buf.drain(..start + PROGRAMME_OPEN.len());
+                }
+                None => {
+                    buf.drain(..start);
+                    break;
+                }
+            }
+        }
+
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break, // rede caiu no meio: fica com o que já leu
+        };
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    (map, total)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let first = *needle.first()?;
+    let mut offset = 0;
+    while offset + needle.len() <= haystack.len() {
+        let rel = haystack[offset..=haystack.len() - needle.len()]
+            .iter()
+            .position(|&b| b == first)?;
+        let at = offset + rel;
+        if &haystack[at..at + needle.len()] == needle {
+            return Some(at);
+        }
+        offset = at + 1;
+    }
+    None
 }
 
 fn parse_programme_block(
@@ -192,7 +322,10 @@ fn parse_programme_block(
     let header_end = block.find('>')?;
     let header = &block[..header_end];
 
-    let channel = extract_attr(header, "channel")?;
+    let channel = decode_html_entities(&extract_attr(header, "channel")?);
+    if channel.is_empty() {
+        return None;
+    }
     if let Some(allowed) = allowed_channels {
         if !allowed.contains(&channel) {
             return None;
@@ -204,48 +337,85 @@ fn parse_programme_block(
     let start = parse_xmltv_timestamp(&start_raw)?;
     let stop = parse_xmltv_timestamp(&stop_raw)?;
 
-    if stop < window_start || start > window_end {
+    if stop <= start || stop < window_start || start > window_end {
         return None;
     }
 
     let title = extract_tag_text(block, "title").unwrap_or_default();
+    let title = clean_text(title, MAX_TITLE_CHARS);
     if title.is_empty() {
         return None;
     }
-    let description = extract_tag_text(block, "desc").unwrap_or_default();
+    let description = clean_text(extract_tag_text(block, "desc").unwrap_or_default(), MAX_DESC_CHARS);
 
     Some(EpgProgram {
         channel,
-        title: decode_html_entities(title.trim()),
-        description: decode_html_entities(description.trim()),
+        title,
+        description,
         start,
         stop,
     })
 }
 
+/// Tira CDATA, decodifica entidades, junta espaços e corta no tamanho máximo.
+fn clean_text(raw: &str, max_chars: usize) -> String {
+    let raw = raw.trim();
+    let raw = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|s| s.strip_suffix("]]>"))
+        .unwrap_or(raw);
+    let decoded = decode_html_entities(raw);
+    let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_word_safe(&collapsed, max_chars)
+}
+
 fn extract_attr(header: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
-    let pos = header.find(&needle)?;
-    let rest = &header[pos + needle.len()..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    // Exige separador antes do nome: `channel=` não pode casar dentro de `xchannel=`.
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        let mut from = 0;
+        while let Some(rel) = header[from..].find(&needle) {
+            let pos = from + rel;
+            let before_ok = pos == 0 || header.as_bytes()[pos - 1].is_ascii_whitespace();
+            let rest = &header[pos + needle.len()..];
+            if before_ok {
+                let end = rest.find(quote)?;
+                return Some(rest[..end].to_string());
+            }
+            from = pos + needle.len();
+        }
+    }
+    None
 }
 
 fn extract_tag_text<'a>(block: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}");
-    let start_tag = block.find(&open)?;
-    let after_open = &block[start_tag + open.len()..];
-    let content_start = after_open.find('>')? + 1;
-    let close = format!("</{tag}>");
-    let rest = &after_open[content_start..];
-    let end = rest.find(&close)?;
-    Some(&rest[..end])
+    let mut from = 0;
+    loop {
+        let start_tag = from + block[from..].find(&open)?;
+        let after_open = &block[start_tag + open.len()..];
+        // `<title` não pode casar `<titles`: o próximo caractere fecha ou abre atributos.
+        match after_open.as_bytes().first() {
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') => {}
+            _ => {
+                from = start_tag + open.len();
+                continue;
+            }
+        }
+        let content_start = after_open.find('>')? + 1;
+        let close = format!("</{tag}>");
+        let rest = &after_open[content_start..];
+        let end = rest.find(&close)?;
+        return Some(&rest[..end]);
+    }
 }
 
 /// Faz o parse de timestamps XMLTV (`YYYYMMDDHHMMSS +HHMM` ou `YYYYMMDDHHMMSS`) para epoch UTC.
 pub fn parse_xmltv_timestamp(raw: &str) -> Option<i64> {
     let s = raw.trim();
-    if s.len() < 14 {
+    // Só dígitos ASCII nos 14 primeiros bytes e fuso ASCII: fatiar por byte nunca cai no meio
+    // de um caractere (o que daria pânico) vindo de um guia malformado.
+    if s.len() < 14 || !s.as_bytes()[..14].iter().all(u8::is_ascii_digit) || !s.is_ascii() {
         return None;
     }
     let year: i64 = s[0..4].parse().ok()?;
@@ -710,6 +880,157 @@ mod tests {
             "Notícias do Brasil & mundo."
         );
         assert_eq!(nn.next.as_ref().unwrap().title, "Sessão da Tarde");
+    }
+
+    /// Entrega poucos bytes por leitura, como uma rede lenta: as tags chegam partidas.
+    struct Trickle<'a> {
+        data: &'a [u8],
+        step: usize,
+    }
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.step.min(buf.len()).min(self.data.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    fn programme(channel: &str, start: &str, stop: &str, title: &str) -> String {
+        format!(
+            r#"<programme start="{start} +0000" stop="{stop} +0000" channel="{channel}"><title lang="pt">{title}</title></programme>"#
+        )
+    }
+
+    #[test]
+    fn reads_a_guide_written_on_a_single_line() {
+        let xml = format!(
+            "<tv>{}{}{}</tv>",
+            programme("a.br", "20261203120000", "20261203130000", "Um"),
+            programme("a.br", "20261203130000", "20261203140000", "Dois"),
+            programme("b.br", "20261203120000", "20261203140000", "Tres"),
+        );
+        let (map, total) = parse_xmltv(Cursor::new(xml), 0, i64::MAX, None, MAX_PROGRAMS);
+        assert_eq!(total, 3);
+        assert_eq!(map["a.br"].len(), 2);
+        assert_eq!(map["b.br"][0].title, "Tres");
+    }
+
+    #[test]
+    fn tags_split_between_reads_are_still_found() {
+        let xml = format!(
+            "<tv>\n{}\n{}\n</tv>",
+            programme("a.br", "20261203120000", "20261203130000", "Um"),
+            programme("a.br", "20261203130000", "20261203140000", "Dois"),
+        );
+        for step in [1, 3, 7, 11] {
+            let reader = Trickle { data: xml.as_bytes(), step };
+            let (_, total) = parse_xmltv(reader, 0, i64::MAX, None, MAX_PROGRAMS);
+            assert_eq!(total, 2, "leitura de {step} em {step} bytes");
+        }
+    }
+
+    #[test]
+    fn latin1_text_does_not_stop_the_import() {
+        let mut xml = b"<tv>".to_vec();
+        // "Sess\xe3o" em Latin-1: byte inválido em UTF-8.
+        xml.extend_from_slice(
+            b"<programme start=\"20261203120000 +0000\" stop=\"20261203130000 +0000\" channel=\"a.br\"><title>Sess\xe3o</title></programme>",
+        );
+        xml.extend_from_slice(programme("a.br", "20261203130000", "20261203140000", "Depois").as_bytes());
+        xml.extend_from_slice(b"</tv>");
+        let (map, total) = parse_xmltv(Cursor::new(xml), 0, i64::MAX, None, MAX_PROGRAMS);
+        assert_eq!(total, 2);
+        assert!(map["a.br"][0].title.starts_with("Sess"));
+        assert_eq!(map["a.br"][1].title, "Depois");
+    }
+
+    #[test]
+    fn unclosed_block_is_skipped_and_the_rest_is_read() {
+        let junk = "x".repeat(MAX_BLOCK_BYTES + 10);
+        let xml = format!(
+            "<tv><programme channel=\"a.br\" start=\"20261203120000\" stop=\"20261203130000\"><title>{junk}{}</tv>",
+            programme("b.br", "20261203130000", "20261203140000", "Fica"),
+        );
+        let (map, total) = parse_xmltv(Cursor::new(xml), 0, i64::MAX, None, MAX_PROGRAMS);
+        assert_eq!(total, 1);
+        assert_eq!(map["b.br"][0].title, "Fica");
+    }
+
+    #[test]
+    fn import_respects_the_program_cap_and_the_channel_filter() {
+        let mut xml = String::from("<tv>");
+        for i in 0..50 {
+            let start = format!("2026120312{:02}00", i);
+            let stop = format!("2026120312{:02}30", i);
+            xml.push_str(&programme("a.br", &start, &stop, &format!("P{i}")));
+            xml.push_str(&programme("fora.br", &start, &stop, "Ignorado"));
+        }
+        xml.push_str("</tv>");
+        let allowed: HashSet<String> = ["a.br".to_string()].into_iter().collect();
+        let (map, total) = parse_xmltv(Cursor::new(xml), 0, i64::MAX, Some(&allowed), 10);
+        assert_eq!(total, 10);
+        assert!(!map.contains_key("fora.br"));
+    }
+
+    #[test]
+    fn replace_all_swaps_the_guide_and_keeps_it_sorted() {
+        let store = EpgStore::new();
+        store.upsert_programs(vec![EpgProgram {
+            channel: "velho.br".into(),
+            title: "Antigo".into(),
+            description: String::new(),
+            start: 0,
+            stop: 10,
+        }]);
+        let xml = format!(
+            "<tv>{}{}</tv>",
+            programme("a.br", "20261203130000", "20261203140000", "Segundo"),
+            programme("a.br", "20261203120000", "20261203130000", "Primeiro"),
+        );
+        let (map, _) = parse_xmltv(Cursor::new(xml), 0, i64::MAX, None, MAX_PROGRAMS);
+        store.replace_all(map);
+        assert_eq!(store.channel_count(), 1);
+        let t = parse_xmltv_timestamp("20261203120500 +0000").unwrap();
+        let nn = store.now_and_next("a.br", t);
+        assert_eq!(nn.now.unwrap().title, "Primeiro");
+        assert_eq!(nn.next.unwrap().title, "Segundo");
+    }
+
+    #[test]
+    fn bad_timestamps_never_panic() {
+        assert_eq!(parse_xmltv_timestamp("2026120312000ç +0000"), None);
+        assert_eq!(parse_xmltv_timestamp("20261203120000 +çç00"), None);
+        assert_eq!(parse_xmltv_timestamp("abc"), None);
+        assert!(parse_xmltv_timestamp("20261203120000 -0300").is_some());
+    }
+
+    #[test]
+    fn attribute_lookup_needs_a_word_boundary() {
+        assert_eq!(extract_attr(r#"<programme xchannel="x" channel="y""#, "channel").as_deref(), Some("y"));
+        assert_eq!(extract_attr("<programme channel='z'", "channel").as_deref(), Some("z"));
+    }
+
+    #[test]
+    fn gzip_guides_are_detected_by_their_bytes() {
+        use flate2::write::GzEncoder;
+        use std::io::Write;
+        let xml = format!(
+            "<tv>{}</tv>",
+            programme("a.br", "20261203120000", "20261203130000", "Compactado"),
+        );
+        let mut enc = GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(xml.as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+        let (map, total) = parse_xmltv_maybe_gzip(Cursor::new(gz), 0, i64::MAX, None, MAX_PROGRAMS);
+        assert_eq!(total, 1);
+        assert_eq!(map["a.br"][0].title, "Compactado");
+        let (_, plain) = parse_xmltv_maybe_gzip(Cursor::new(xml), 0, i64::MAX, None, MAX_PROGRAMS);
+        assert_eq!(plain, 1);
+        // Lixo com cabeçalho gzip: não trava nem entra em pânico.
+        let (_, broken) = parse_xmltv_maybe_gzip(Cursor::new(vec![0x1f, 0x8b, 0, 1, 2, 3]), 0, i64::MAX, None, 10);
+        assert_eq!(broken, 0);
     }
 
     #[test]

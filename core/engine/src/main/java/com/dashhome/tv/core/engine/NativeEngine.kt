@@ -118,6 +118,27 @@ object NativeEngine {
         return runSafe { nativeImportXmltv(xmlContent, windowStartEpoch, windowEndEpoch) } ?: 0
     }
 
+    /**
+     * Baixa o XMLTV de [url] (texto ou .gz) em streaming no Rust e troca o guia inteiro.
+     * [allowedIds] = IDs de EPG dos canais da lista (null = guarda todos, até o teto do motor).
+     * Devolve quantos programas entraram, ou -1 se falhou (o guia anterior continua).
+     */
+    fun refreshXmltv(url: String, windowStartEpoch: Long, windowEndEpoch: Long, allowedIds: Array<String>?): Int {
+        if (!isNativeLoaded || url.isBlank()) return -1
+        return runSafe { nativeRefreshXmltv(url, windowStartEpoch, windowEndEpoch, allowedIds) } ?: -1
+    }
+
+    /** Grade oficial da Pluto TV para os canais `pluto.<id>` pedidos; troca o guia inteiro. */
+    fun refreshPlutoGuide(channelIds: Array<String>, startEpoch: Long, hours: Int): Int {
+        if (!isNativeLoaded || channelIds.isEmpty()) return -1
+        return runSafe { nativeRefreshPlutoGuide(channelIds, startEpoch, hours) } ?: -1
+    }
+
+    fun clearEpg() {
+        if (!isNativeLoaded) return
+        runSafe { nativeClearEpg() }
+    }
+
     fun getNowNext(channelId: String, nowEpoch: Long = System.currentTimeMillis() / 1000L): NowNextProgram? {
         if (!isNativeLoaded || channelId.isBlank()) return null
         val arr = runSafe { nativeGetNowNext(channelId, nowEpoch) } ?: return null
@@ -229,6 +250,9 @@ object NativeEngine {
     @JvmStatic private external fun nativeMatchBrEpgId(channelName: String): String?
     @JvmStatic private external fun nativeImportXmltv(xmlContent: String, windowStart: Long, windowEnd: Long): Int
     @JvmStatic private external fun nativeGetNowNext(channelId: String, nowEpoch: Long): Array<String?>?
+    @JvmStatic private external fun nativeRefreshXmltv(url: String, windowStart: Long, windowEnd: Long, allowedIds: Array<String>?): Int
+    @JvmStatic private external fun nativeRefreshPlutoGuide(channelIds: Array<String>, startEpoch: Long, hours: Int): Int
+    @JvmStatic private external fun nativeClearEpg()
     @JvmStatic private external fun nativeDecodeHtmlEntities(input: String): String
     @JvmStatic private external fun nativeCleanTitle(input: String): String
     @JvmStatic private external fun nativeNaturalCompare(a: String, b: String): Int

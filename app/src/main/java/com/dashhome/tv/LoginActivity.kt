@@ -1,6 +1,7 @@
 package com.dashhome.tv
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -30,6 +31,9 @@ class LoginActivity : Activity() {
     private lateinit var pickFile: Button
     private lateinit var usePublic: Button
     private lateinit var openEngine: Button
+    private lateinit var epgLink: EditText
+    private lateinit var saveEpg: Button
+    private lateinit var erase: Button
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,11 +48,17 @@ class LoginActivity : Activity() {
         usePublic = findViewById(R.id.login_use_public)
         openEngine = findViewById(R.id.login_open_engine)
         status = findViewById(R.id.login_status)
+        epgLink = findViewById(R.id.login_epg)
+        saveEpg = findViewById(R.id.login_save_epg)
+        erase = findViewById(R.id.login_erase)
+        epgLink.setText(container.accounts.epgOverride.orEmpty())
 
         submit.setOnClickListener { login() }
         pickFile.setOnClickListener { chooseFile() }
         usePublic.setOnClickListener { loadPublicChannels() }
         openEngine.setOnClickListener { startActivity(Intent(this, EngineActivity::class.java)) }
+        saveEpg.setOnClickListener { saveEpgLink() }
+        erase.setOnClickListener { confirmErase() }
         password.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 login()
@@ -124,6 +134,42 @@ class LoginActivity : Activity() {
         }
     }
 
+    /** Link de guia próprio (vazio = usa o guia que a lista indica). */
+    private fun saveEpgLink() {
+        val link = epgLink.text.toString().trim()
+        if (link.isNotEmpty() && !link.startsWith("http://", ignoreCase = true) &&
+            !link.startsWith("https://", ignoreCase = true)
+        ) {
+            status.setText(R.string.settings_epg_invalid)
+            return
+        }
+        hideKeyboard()
+        container.accounts.epgOverride = link
+        status.setText(if (link.isEmpty()) R.string.settings_epg_cleared else R.string.settings_epg_saved)
+    }
+
+    private fun confirmErase() {
+        if (!submit.isEnabled) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_erase_title)
+            .setMessage(R.string.settings_erase_message)
+            .setPositiveButton(R.string.settings_erase_confirm) { _, _ -> eraseAll() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** Apaga conta, lista, favoritos, recentes e guia; a Home reabre com os canais públicos. */
+    private fun eraseAll() {
+        hideKeyboard()
+        setBusy(true)
+        scope.launch {
+            container.accounts.eraseAll()
+            container.live.clear()
+            container.epg.clear()
+            openHome()
+        }
+    }
+
     private fun openHome() {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -142,6 +188,9 @@ class LoginActivity : Activity() {
         pickFile.isEnabled = !busy
         usePublic.isEnabled = !busy
         openEngine.isEnabled = !busy
+        epgLink.isEnabled = !busy
+        saveEpg.isEnabled = !busy
+        erase.isEnabled = !busy
         server.isEnabled = !busy
         user.isEnabled = !busy
         password.isEnabled = !busy

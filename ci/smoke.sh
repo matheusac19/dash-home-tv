@@ -43,6 +43,15 @@ for _ in $(seq 60); do
   [ -n "$public_stats" ] && break
   sleep 1
 done
+# Guia da Pluto (EPG): baixado logo depois da importação. Depende da rede: só avisa.
+epg_stats=""
+if [ -n "$public_stats" ]; then
+  for _ in $(seq 40); do
+    epg_stats=$(adb logcat -d | grep -o "epg_stats origem=pluto.*" | tail -1)
+    [ -n "$epg_stats" ] && break
+    sleep 1
+  done
+fi
 sleep 5
 adb logcat -d > "$OUT/logcat-publico.txt" 2>&1
 public_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-publico.txt" | head -45)
@@ -55,6 +64,14 @@ elif [ -z "$public_stats" ]; then
 else
   annotate notice "Smoke: abertura sem conta" "Canais públicos carregados: $public_stats
 $focus"
+fi
+if [ -n "$public_stats" ]; then
+  epg_programs=$(printf '%s' "$epg_stats" | sed -n 's/.*programas=\(-\{0,1\}[0-9]*\).*/\1/p')
+  if [ -n "$epg_programs" ] && [ "$epg_programs" -gt 0 ]; then
+    annotate notice "Smoke: guia Pluto" "$epg_stats"
+  else
+    annotate warning "Smoke: guia Pluto" "O guia da Pluto não chegou em 40 s (rede?). ${epg_stats:-sem epg_stats no log}"
+  fi
 fi
 adb shell am force-stop "$PKG"
 

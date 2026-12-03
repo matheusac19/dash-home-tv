@@ -22,6 +22,14 @@ class XtreamAccount private constructor(
 
     override fun hashCode(): Int = (serverUrl.hashCode() * 31 + username.hashCode()) * 31 + password.hashCode()
 
+    /** Guia XMLTV do servidor: `servidor/xmltv.php?username=..&password=..`. */
+    fun xmltvUrl(): HttpUrl =
+        serverUrl.toHttpUrl().newBuilder()
+            .addPathSegment("xmltv.php")
+            .addQueryParameter("username", username)
+            .addQueryParameter("password", password)
+            .build()
+
     /** URL da API: `servidor/player_api.php?username=..&password=..[&action=..]`. */
     fun apiUrl(action: String? = null): HttpUrl =
         serverUrl.toHttpUrl().newBuilder()

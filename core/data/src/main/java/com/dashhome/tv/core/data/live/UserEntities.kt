@@ -27,6 +27,8 @@ data class ChannelCard(
     val name: String,
     val number: Int?,
     val iconUrl: String?,
+    /** ID do canal no guia (tvg-id / epg_channel_id), para "Agora / A seguir". */
+    val epgChannelId: String?,
     val position: Int,
     @ColumnInfo(name = "favorite") val favorite: Boolean,
 )

@@ -52,25 +52,29 @@ abstract class LiveDao {
 
     /** Página de cartões de uma categoria, por posição (paginação por chave: rápida em qualquer ponto). */
     @Query(
-        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.position, " +
+        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.epgChannelId, c.position, " +
             "EXISTS(SELECT 1 FROM favorite f WHERE f.channelId = c.streamId) AS favorite " +
             "FROM channel c WHERE c.categoryId = :categoryId AND c.position > :afterPosition " +
             "ORDER BY c.position LIMIT :limit",
     )
     abstract suspend fun cardPage(categoryId: String, afterPosition: Int, limit: Int): List<ChannelCard>
 
+    /** IDs de guia (EPG) dos canais da lista: o motor só guarda programas desses canais. */
+    @Query("SELECT DISTINCT epgChannelId FROM channel WHERE epgChannelId IS NOT NULL AND epgChannelId != ''")
+    abstract suspend fun epgChannelIds(): List<String>
+
     /** Quantos canais da categoria vêm até [position] (inclusive): para a 1ª página já mostrar o canal atual. */
     @Query("SELECT COUNT(*) FROM channel WHERE categoryId = :categoryId AND position <= :position")
     abstract suspend fun countUpTo(categoryId: String, position: Int): Int
 
     @Query(
-        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.position, 1 AS favorite " +
+        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.epgChannelId, c.position, 1 AS favorite " +
             "FROM channel c JOIN favorite f ON f.channelId = c.streamId ORDER BY f.addedAt LIMIT :limit",
     )
     abstract suspend fun favoriteCards(limit: Int): List<ChannelCard>
 
     @Query(
-        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.position, " +
+        "SELECT c.streamId, c.name, c.number, c.iconUrl, c.epgChannelId, c.position, " +
             "EXISTS(SELECT 1 FROM favorite f WHERE f.channelId = c.streamId) AS favorite " +
             "FROM channel c JOIN recent r ON r.channelId = c.streamId ORDER BY r.watchedAt DESC LIMIT :limit",
     )
