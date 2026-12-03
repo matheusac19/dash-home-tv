@@ -26,7 +26,17 @@ class AppContainer(app: Application) {
     }
 
     /** DNS nativo em Rust (1.1.1.1 / 8.8.8.8 / 9.9.9.9 + cache TTL) com fallback ao sistema. */
-    val engineDns: EngineDns by lazy { EngineDns() }
+    val engineDns: EngineDns by lazy {
+        EngineDns(enabled = enginePrefs.getBoolean(KEY_DNS_ENABLED, true))
+    }
+
+    var dnsEnabled: Boolean
+        get() = engineDns.enabled
+        set(value) {
+            engineDns.enabled = value
+            enginePrefs.edit().putBoolean(KEY_DNS_ENABLED, value).apply()
+            if (!value) NativeEngine.clearDnsCache()
+        }
 
     /** Preferência do usuário: forçar Proxy HLS local sempre ativo (false = só fallback automático). */
     var forceHlsProxy: Boolean
@@ -95,6 +105,7 @@ class AppContainer(app: Application) {
         const val LOGO_MEMORY_BYTES = 6 * 1024 * 1024
         const val ENGINE_PREFS = "dash_engine_prefs"
         const val KEY_FORCE_HLS_PROXY = "force_hls_proxy"
+        const val KEY_DNS_ENABLED = "dns_enabled"
     }
 }
 

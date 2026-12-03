@@ -28,6 +28,7 @@ class LoginActivity : Activity() {
     private lateinit var password: EditText
     private lateinit var submit: Button
     private lateinit var pickFile: Button
+    private lateinit var openEngine: Button
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,10 +40,12 @@ class LoginActivity : Activity() {
         password = findViewById(R.id.login_password)
         submit = findViewById(R.id.login_submit)
         pickFile = findViewById(R.id.login_pick_file)
+        openEngine = findViewById(R.id.login_open_engine)
         status = findViewById(R.id.login_status)
 
         submit.setOnClickListener { login() }
         pickFile.setOnClickListener { chooseFile() }
+        openEngine.setOnClickListener { startActivity(Intent(this, EngineActivity::class.java)) }
         password.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 login()
@@ -119,6 +122,7 @@ class LoginActivity : Activity() {
     private fun setBusy(busy: Boolean) {
         submit.isEnabled = !busy
         pickFile.isEnabled = !busy
+        openEngine.isEnabled = !busy
         server.isEnabled = !busy
         user.isEnabled = !busy
         password.isEnabled = !busy

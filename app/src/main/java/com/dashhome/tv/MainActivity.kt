@@ -136,6 +136,10 @@ class MainActivity : Activity(), PlayerManager.Listener {
         memoryProbe?.start()
 
         val url = diagnosticUrl
+        val proxyLabel = getString(
+            if (container.forceHlsProxy) R.string.action_proxy_on else R.string.action_proxy_auto,
+        )
+        actionAdapter?.update(CardItem(ID_PROXY, proxyLabel, ""))
         when {
             url != null -> player.playLive(url)
             currentChannel != null -> player.resume()
@@ -260,12 +264,14 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val cards = listOf(
             CardItem(ID_REFRESH, getString(R.string.action_refresh), ""),
             CardItem(ID_PROXY, proxyLabel, ""),
+            CardItem(ID_ENGINE, getString(R.string.action_engine), ""),
             CardItem(ID_LOGOUT, getString(R.string.action_logout), ""),
         )
         val adapter = CardAdapter(cards, compact = true) { card ->
             when (card.id) {
                 ID_REFRESH -> refreshList()
                 ID_PROXY -> toggleHlsProxy()
+                ID_ENGINE -> startActivity(Intent(this, EngineActivity::class.java))
                 ID_LOGOUT -> logout()
             }
         }
@@ -806,6 +812,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val ID_FAVORITES = -3L
         const val ID_RECENTS = -4L
         const val ID_PROXY = -5L
+        const val ID_ENGINE = -6L
         const val CATEGORY_DEBOUNCE_MS = 200L
         const val BANNER_MS = 3_000L
         const val STATUS_MS = 4_000L

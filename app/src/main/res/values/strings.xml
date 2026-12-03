@@ -10,6 +10,7 @@
     <string name="login_submit">Entrar</string>
     <string name="login_note">Lista M3U: cole o link e deixe usuário e senha em branco. Links get.php?username=…&amp;password=… são reconhecidos como Xtream. O app não vem com listas: ele toca só o que você cadastrar.</string>
     <string name="login_pick_file">Escolher arquivo (.m3u ou .m3u.gz)</string>
+    <string name="login_open_engine">Motor Rust (entrar sem lista)</string>
     <string name="login_reading_file">Lendo o arquivo…</string>
     <string name="login_file_unreadable">Não foi possível ler o arquivo.</string>
     <string name="login_no_picker">Este aparelho não tem seletor de arquivos; use o link da lista.</string>
@@ -29,6 +30,7 @@
     <string name="action_refresh_hint">Baixar os canais de novo</string>
     <string name="action_proxy_auto">Proxy HLS: Auto</string>
     <string name="action_proxy_on">Proxy HLS: Ligado</string>
+    <string name="action_engine">Motor Rust</string>
     <string name="status_proxy_auto">Proxy HLS: automático (fallback)</string>
     <string name="status_proxy_on">Proxy HLS: sempre ativo</string>
     <string name="action_logout">Trocar de lista</string>
@@ -52,4 +54,23 @@
     <string name="first_frame">1º frame: %1$d ms</string>
     <string name="import_stats">Importação: %1$d canais em %2$.1f s</string>
     <string name="import_peak">Pico na importação: PSS %1$d MB (Java %2$d · Nativo %3$d)</string>
+
+    <!-- Motor Rust -->
+    <string name="engine_title">Motor Rust (dash-engine)</string>
+    <string name="engine_status_summary">Nativo: %1$s · DNS Rust: %2$s · Proxy HLS: %3$s</string>
+    <string name="engine_native_ok">Carregado</string>
+    <string name="engine_native_fallback">Fallback JVM</string>
+    <string name="engine_state_on">Ligado</string>
+    <string name="engine_state_off">Desligado</string>
+    <string name="engine_proxy_mode_auto">Auto (fallback)</string>
+    <string name="engine_proxy_mode_on">Sempre ativo</string>
+    <string name="engine_dns_on">DNS Rust: Ligado</string>
+    <string name="engine_dns_off">DNS Rust: Desligado</string>
+    <string name="engine_run_tests">Testar funcionalidades Rust agora</string>
+    <string name="engine_open_demo">Abrir Home com streams públicos de teste</string>
+    <string name="engine_hint">Use os botões acima para testar DNS, Proxy HLS, EPG BR, cache zlib e desofuscador JS em Rust, ou abra a Home com streams públicos livres sem precisar cadastrar lista agora.</string>
+    <string name="engine_running">Executando testes no motor Rust…</string>
+    <string name="engine_loading_demo">Carregando streams públicos de teste…</string>
+    <string name="engine_demo_source_name">Streams públicos de teste</string>
+    <string name="engine_demo_failed">Não foi possível carregar os streams públicos.</string>
 </resources>
