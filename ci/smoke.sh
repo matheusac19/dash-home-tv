@@ -53,12 +53,13 @@ adb shell am force-stop "$PKG"
 #    A lista é a de teste do repositório + um canal que só abre com os cabeçalhos pedidos
 #    (User-Agent e Referer no estilo Kodi): serve.py responde 403 sem eles e registra o que recebeu.
 mkdir -p "$OUT/serve"
-# Logo do canal "Cabecalho CI", servida pelo runner (serve.py registra cada pedido).
+# Logo servida pelo runner (serve.py registra cada pedido), no 1º canal da lista: é o cartão que
+# aparece na tela pequena do emulador.
 python3 ci/gerar_listas.py logos "$OUT/serve/logos" --quantas 1
 cp "$OUT/serve/logos/logo-00.png" "$OUT/serve/logo.png"
 {
-  cat ci/lista-teste.m3u
-  printf '#EXTINF:-1 tvg-chno="6" tvg-logo="http://10.0.2.2:8765/logo.png" group-title="Testes",Cabecalho CI
+  sed '2s|^#EXTINF:-1 |#EXTINF:-1 tvg-logo="http://10.0.2.2:8765/logo.png" |' ci/lista-teste.m3u
+  printf '#EXTINF:-1 tvg-chno="6" group-title="Testes",Cabecalho CI
 '
   printf 'http://10.0.2.2:8765/hdr.m3u8|User-Agent=DashTeste&Referer=http%%3A%%2F%%2Fteste.local%%2F
 '
@@ -190,8 +191,8 @@ adb exec-out screencap -p > "$OUT/tela-grande.png" 2>/dev/null || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 
 # Home: as três fileiras precisam estar dentro da tela e com cartões (lido da hierarquia de
-# telas, sem depender de foto). Depois, segurar OK num canal marca favorito (o app registra
-# "favorito canal=... agora=true"). Por enquanto só avisa: vira erro depois de uma rodada verde.
+# telas, sem depender de foto): erro se falhar. Depois, segurar OK num canal marca favorito (o
+# app registra "favorito canal=... agora=true"): por enquanto só avisa, até uma rodada verde.
 ui_dump() { # $1 = arquivo local; tenta 2 vezes (o dump falha às vezes com vídeo tocando)
   for _ in 1 2; do
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 &&
@@ -202,11 +203,15 @@ ui_dump() { # $1 = arquivo local; tenta 2 vezes (o dump falha às vezes com víd
 }
 if ui_dump "$OUT/ui-home.xml"; then
   ui_check=$(python3 ci/ui_check.py "$OUT/ui-home.xml" 2>&1)
-  ui_status=$?
+  if [ $? -ne 0 ]; then
+    annotate error "Smoke: Home" "$ui_check"
+    status=1
+  fi
 else
   ui_check="uiautomator dump falhou (ferramenta, não o app)"
-  ui_status=1
+  annotate warning "Smoke: Home" "$ui_check"
 fi
+ui_status=0
 adb shell input keyevent KEYCODE_DPAD_DOWN
 sleep 1
 adb shell input keyevent --longpress KEYCODE_DPAD_CENTER
@@ -221,8 +226,7 @@ else
   ui_status=1
 fi
 if [ "$ui_status" -ne 0 ]; then
-  annotate warning "Smoke: Home" "$ui_check
-$favorite_check"
+  annotate warning "Smoke: favorito" "$favorite_check"
 fi
 
 # Experimento do pico: a mesma importação com o app já aberto e uma só de leitura (sem gravar

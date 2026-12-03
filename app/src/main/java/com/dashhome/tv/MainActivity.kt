@@ -481,6 +481,39 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
     // ---------- Controle remoto ----------
 
+    /** O OK segurado já virou favorito: o soltar não toca o canal. */
+    private var confirmLongPressHandled = false
+
+    /**
+     * OK na fileira de canais: soltar = tocar; segurar = favorito. Tratado aqui (e não pelo
+     * long click da View) porque o controle remoto e o adb mandam o "segurar" como repetição
+     * da tecla com FLAG_LONG_PRESS, que nem sempre vira long click.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (!confirm || !::overlay.isInitialized || overlay.visibility != View.VISIBLE || !channelRow.hasFocus()) {
+            return super.dispatchKeyEvent(event)
+        }
+        val card = channelAdapter?.itemAt(channelRow.selectedPosition) ?: return super.dispatchKeyEvent(event)
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    confirmLongPressHandled = false
+                } else if (!confirmLongPressHandled && (event.isLongPress || event.repeatCount >= LONG_PRESS_REPEATS)) {
+                    confirmLongPressHandled = true
+                    onChannelLongClick(card)
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                if (!confirmLongPressHandled && !event.isCanceled) onChannelClicked(card)
+                confirmLongPressHandled = false
+            }
+        }
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!::overlay.isInitialized) return super.onKeyDown(keyCode, event)
         val overlayVisible = overlay.visibility == View.VISIBLE
@@ -652,5 +685,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
         /** Cartões por página da fileira de canais e quão perto do fim busca a próxima. */
         const val PAGE_SIZE = 200
         const val PREFETCH = 30
+
+        /** Repetições de tecla que contam como "segurar" se o sistema não marcar FLAG_LONG_PRESS. */
+        const val LONG_PRESS_REPEATS = 10
     }
 }

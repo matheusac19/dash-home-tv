@@ -118,6 +118,7 @@ class LiveRepository(
         val groups = LinkedHashSet<String>()
         var uncategorized = false
         var read = 0
+        var lastGcAt = 0
 
         val result = try {
             fetch { batch ->
@@ -150,6 +151,13 @@ class LiveRepository(
                 }
                 dao.insertM3uBatch(channels, sources)
                 onProgress(read)
+                // Com o app recém-aberto, a coleta de lixo não acompanha a importação: Java e
+                // nativo cresceram até ~430 MB numa lista de 30 mil entradas, contra ~110 MB com o
+                // app já aberto. Pedir a coleta a cada GC_EVERY_ENTRIES mantém o pico perto disso.
+                if (read - lastGcAt >= GC_EVERY_ENTRIES) {
+                    lastGcAt = read
+                    Runtime.getRuntime().gc()
+                }
             }
         } catch (e: Exception) {
             dao.clearStaging()
@@ -263,5 +271,8 @@ class LiveRepository(
         const val PHASE_READ = "ler"
         const val PHASE_PUBLISH = "trocar"
         const val PHASE_DONE = "fim"
+
+        /** Entradas gravadas entre uma coleta de lixo pedida e outra (ver importM3u). */
+        const val GC_EVERY_ENTRIES = 4_000
     }
 }
