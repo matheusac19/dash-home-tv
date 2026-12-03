@@ -40,4 +40,4 @@ Conversão otimizada das funcionalidades técnicas do repositório `skyrisk/braz
   cargo test --manifest-path native/dash-engine/Cargo.toml --all-features
   ```
 - **Android JNI (CI `.github/workflows/build.yml`):**
-  Compilado automaticamente com `cargo-ndk` (`-P 24`, `opt-level = "z"`, LTO, `strip`) via `ci/build_rust_android.sh` para `arm64-v8a`, `armeabi-v7a` e `x86_64`.
+  Compilado automaticamente com o toolchain LLVM do Android NDK (API 24, `opt-level = "z"`, LTO, `strip`) via `ci/build_rust_android.sh` para `arm64-v8a`, `armeabi-v7a` e `x86_64`.
