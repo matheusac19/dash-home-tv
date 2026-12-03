@@ -199,9 +199,44 @@ class LiveRepository(
 
     suspend fun categories(): List<CategoryEntity> = dao.categoriesWithChannels()
 
-    /** Canais de uma categoria. Limitado: a Fase 2 troca por paginação. */
-    suspend fun channels(categoryId: String): List<ChannelEntity> =
-        dao.channelsInCategory(categoryId, MAX_CHANNELS_PER_ROW)
+    /** Página de cartões de uma categoria: os canais depois de [afterPosition], em ordem. */
+    suspend fun cardPage(categoryId: String, afterPosition: Int, limit: Int): List<ChannelCard> =
+        dao.cardPage(categoryId, afterPosition, limit)
+
+    /** Quantos canais da categoria vêm até [position], inclusive. */
+    suspend fun countUpTo(categoryId: String, position: Int): Int = dao.countUpTo(categoryId, position)
+
+    suspend fun favoriteCards(): List<ChannelCard> = dao.favoriteCards(MAX_FAVORITES)
+
+    suspend fun recentCards(): List<ChannelCard> = dao.recentCards(MAX_RECENTS)
+
+    /** Há favorito com canal na lista atual? (A categoria "Favoritos" só aparece nesse caso.) */
+    suspend fun hasFavorites(): Boolean = dao.visibleFavoriteCount() > 0
+
+    suspend fun isFavorite(channelId: Long): Boolean = dao.isFavorite(channelId)
+
+    /** Marca ou desmarca o favorito. @return true se o canal ficou favorito. */
+    suspend fun toggleFavorite(channelId: Long, now: Long = System.currentTimeMillis()): Boolean =
+        if (dao.isFavorite(channelId)) {
+            dao.deleteFavorite(channelId)
+            false
+        } else {
+            // addedAt único e crescente: é a ordem da categoria e da troca de canal entre favoritos.
+            dao.insertFavorite(FavoriteEntity(channelId, maxOf(now, dao.lastFavoriteAddedAt() + 1)))
+            true
+        }
+
+    /** Canal tocado agora: vai para o topo dos recentes (guarda só os [MAX_RECENTS] últimos). */
+    suspend fun markWatched(channelId: Long, now: Long = System.currentTimeMillis()) =
+        dao.touchRecent(channelId, now, MAX_RECENTS)
+
+    /** Próximo favorito; no fim (ou se o atual deixou de ser favorito), volta ao primeiro. */
+    suspend fun nextFavorite(current: ChannelEntity): ChannelEntity? =
+        dao.nextFavorite(current.streamId) ?: dao.firstFavorite()
+
+    /** Favorito anterior; no começo (ou se o atual deixou de ser favorito), vai ao último. */
+    suspend fun previousFavorite(current: ChannelEntity): ChannelEntity? =
+        dao.previousFavorite(current.streamId) ?: dao.lastFavorite()
 
     suspend fun channel(streamId: Long): ChannelEntity? = dao.channel(streamId)
 
@@ -223,7 +258,8 @@ class LiveRepository(
 
     companion object {
         const val UNCATEGORIZED_ID = "__outros__"
-        const val MAX_CHANNELS_PER_ROW = 2000
+        const val MAX_RECENTS = 20
+        const val MAX_FAVORITES = 1000
         const val PHASE_READ = "ler"
         const val PHASE_PUBLISH = "trocar"
         const val PHASE_DONE = "fim"

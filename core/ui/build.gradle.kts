@@ -30,4 +30,8 @@ kotlin {
 
 dependencies {
     api(libs.androidx.recyclerview)
+    implementation(libs.okhttp) // LogoLoader (o cliente é o do app)
+    implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 }

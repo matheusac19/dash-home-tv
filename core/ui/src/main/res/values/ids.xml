@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tags do ImageView usadas pelo LogoLoader (URL atual e carregamento pendente). -->
+    <item name="dash_logo_url" type="id" />
+    <item name="dash_logo_job" type="id" />
+</resources>

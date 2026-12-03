@@ -3,6 +3,7 @@ package com.dashhome.tv.core.ui
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
@@ -10,21 +11,50 @@ data class CardItem(
     val id: Long,
     val title: String,
     val subtitle: String,
+    /** Logo do canal (só nos cartões grandes). */
+    val logoUrl: String? = null,
 )
 
 /**
- * Adapter de cards simples (texto) para fileiras D-Pad.
+ * Adapter de cards simples para fileiras D-Pad.
  * IDs estáveis para o RecyclerView reaproveitar views e preservar o foco.
+ * A lista cresce por [append] (paginação) e um cartão muda por [update] (ex.: virou favorito).
  */
 class CardAdapter(
-    val items: List<CardItem>,
+    items: List<CardItem>,
     /** true = card baixo, só com título (ex.: categorias). */
     private val compact: Boolean = false,
+    /** Carregador de logos; null = cartões só com texto. */
+    private val logos: LogoLoader? = null,
+    /** Segurar OK (ou toque longo). Devolve true se tratou. */
+    private val onLongClick: ((CardItem) -> Boolean)? = null,
     private val onClick: (CardItem) -> Unit,
 ) : RecyclerView.Adapter<CardAdapter.Holder>() {
 
+    private val items = ArrayList(items)
+
     init {
         setHasStableIds(true)
+    }
+
+    val size: Int get() = items.size
+
+    fun itemAt(position: Int): CardItem? = items.getOrNull(position)
+
+    fun indexOf(id: Long): Int = items.indexOfFirst { it.id == id }
+
+    fun append(more: List<CardItem>) {
+        if (more.isEmpty()) return
+        val start = items.size
+        items.addAll(more)
+        notifyItemRangeInserted(start, more.size)
+    }
+
+    fun update(item: CardItem) {
+        val index = indexOf(item.id)
+        if (index < 0) return
+        items[index] = item
+        notifyItemChanged(index)
     }
 
     override fun getItemId(position: Int): Long = items[position].id
@@ -43,11 +73,33 @@ class CardAdapter(
         holder.title.text = item.title
         holder.subtitle?.text = item.subtitle
         holder.itemView.setOnClickListener { onClick(item) }
+        holder.itemView.setOnLongClickListener(onLongClick?.let { handler -> View.OnLongClickListener { handler(item) } })
+        holder.itemView.isLongClickable = onLongClick != null
+        val logo = holder.logo ?: return
+        holder.showLogo(false)
+        val loader = logos
+        if (loader == null || item.logoUrl == null) {
+            loader?.cancel(logo)
+            logo.setImageDrawable(null)
+            return
+        }
+        loader.load(item.logoUrl, logo) { shown -> holder.showLogo(shown) }
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        holder.logo?.let { logos?.cancel(it) }
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.dash_card_title)
         val subtitle: TextView? = view.findViewById(R.id.dash_card_subtitle)
+        val logo: ImageView? = view.findViewById(R.id.dash_card_logo)
+
+        /** Com logo, o nome fica numa linha só embaixo dela. */
+        fun showLogo(shown: Boolean) {
+            logo?.visibility = if (shown) View.VISIBLE else View.GONE
+            title.maxLines = if (shown) 1 else 2
+        }
     }
 }
 

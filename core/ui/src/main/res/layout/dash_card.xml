@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Cartão de canal: logo (quando a lista tem e ela carrega), nome e número/★. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="@dimen/dash_card_width"
     android:layout_height="@dimen/dash_card_height"
     android:background="@drawable/dash_card_background"
     android:focusable="true"
+    android:orientation="vertical"
     android:padding="12dp">
+
+    <ImageView
+        android:id="@+id/dash_card_logo"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/dash_logo_height"
+        android:layout_marginBottom="4dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/dash_card_title"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="2"
         android:textColor="@android:color/white"
@@ -20,9 +31,8 @@
         android:id="@+id/dash_card_subtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="#B3FFFFFF"
         android:textSize="13sp" />
-</FrameLayout>
+</LinearLayout>

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Confere a Home a partir do `uiautomator dump` (smoke test do CI).
+
+Uso: ui_check.py <ui.xml>
+
+As fileiras de ações, categorias e canais precisam existir, estar inteiras dentro da tela e ter
+cartões. Imprime uma linha por fileira; sai com 1 se alguma falhar.
+"""
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+ROWS = (("action_row", "ações"), ("category_row", "categorias"), ("channel_row", "canais"))
+
+
+def bounds(node):
+    m = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+    return tuple(int(v) for v in m.groups()) if m else None
+
+
+def main():
+    try:
+        root = ET.parse(sys.argv[1]).getroot()
+    except (ET.ParseError, OSError) as e:
+        print("Não consegui ler a hierarquia de telas: %s" % e)
+        return 1
+    nodes = list(root.iter("node"))
+    if not nodes:
+        print("Hierarquia de telas vazia")
+        return 1
+    screen = bounds(nodes[0])
+    ok = True
+    for row_id, label in ROWS:
+        node = next((n for n in nodes if n.get("resource-id", "").endswith(":id/" + row_id)), None)
+        if node is None:
+            print("Fileira de %s: não encontrada" % label)
+            ok = False
+            continue
+        b = bounds(node)
+        cards = len(list(node))
+        inside = b is not None and screen is not None and b[1] >= screen[1] and b[3] <= screen[3] and b[3] > b[1]
+        print("Fileira de %s: posição %s, %d cartões visíveis%s" % (
+            label, node.get("bounds"), cards, "" if inside else " (FORA DA TELA)"))
+        if not inside or cards == 0:
+            ok = False
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,6 +4,8 @@
 Uso: serve.py <porta> <pasta> <arquivo-de-log>
 
 - Serve os arquivos da pasta (a lista M3U de teste).
+- /logo.png é registrada no log a cada pedido: o smoke confere que o app baixou a logo e
+  que o cache evitou baixar de novo.
 - /hdr.m3u8 só redireciona (302) para um stream público de teste se vier o par de cabeçalhos
   que a lista pede (User-Agent e Referer); sem eles responde 403. Cada pedido é registrado
   no log, que o smoke.sh confere para provar que o app aplicou os cabeçalhos do canal.
@@ -23,7 +25,11 @@ TARGET = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
-        if self.path.split("?")[0] != "/hdr.m3u8":
+        path = self.path.split("?")[0]
+        if path == "/logo.png":
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write("logo GET" + chr(10))
+        if path != "/hdr.m3u8":
             super().do_GET()
             return
         ua = self.headers.get("User-Agent", "")

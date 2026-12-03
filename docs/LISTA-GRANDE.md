@@ -1,12 +1,13 @@
 # Lista grande de teste (sem conteúdo de terceiros)
 
-Para medir a importação com milhares de canais sem depender de uma lista real, o repositório traz um gerador e duas listas compactadas. Tudo é inventado: nomes como "Canal 00001", logos e guia em domínio `.invalid` (que não existe, de propósito) e endereços ao vivo que apontam só para os 3 streams públicos de teste (Mux e Apple).
+Para medir a importação com milhares de canais sem depender de uma lista real, o repositório traz um gerador e duas listas compactadas. Tudo é inventado: nomes como "Canal 00001", logos de teste geradas pelo próprio script (cores e barras), guia em domínio `.invalid` (que não existe, de propósito) e endereços ao vivo que apontam só para os 3 streams públicos de teste (Mux e Apple).
 
 ## Arquivos
 | Arquivo | O que é |
 |---|---|
-| `ci/gerar_listas.py` | Gera a lista grande e compacta arquivos. Saída sempre igual para os mesmos parâmetros. |
-| `ci/lista-grande.m3u.gz` | 20 000 canais + 10 000 filmes/séries (390 KB compactado, 7,8 MB descompactado). |
+| `ci/gerar_listas.py` | Gera a lista grande, as logos de teste e compacta arquivos. Saída sempre igual para os mesmos parâmetros. |
+| `ci/logos/` | 20 logos PNG de teste (640x360, maiores que o cartão, para o app reduzir). |
+| `ci/lista-grande.m3u.gz` | 20 000 canais + 10 000 filmes/séries (cerca de 360 KB compactado). |
 | `ci/lista-teste.m3u.gz` | A lista pequena de teste, compactada (para testar `.gz` rápido). |
 | `ci/check_listas.sh` | No CI, confere se os `.gz` batem com o gerador e com a lista pequena. |
 
@@ -16,6 +17,7 @@ Para medir a importação com milhares de canais sem depender de uma lista real,
 - 10 000 entradas de filmes e séries, misturadas pela lista. O app as conta e ignora, então o aviso deve dizer **10 000 filmes/séries**.
 - Todos os canais tocam (cada um aponta para um dos 3 streams de teste). A cada 50 canais há um com cabeçalhos no estilo Kodi.
 - Alguns canais têm vírgula dentro de um atributo, para exercitar o leitor.
+- Logos: as 20 de `ci/logos/` em rodízio, baixadas pelo link raw do GitHub. Um canal a cada 10 não tem logo e um a cada 13 aponta para um endereço que não existe (o cartão mostra só o nome).
 
 ## Como testar no celular ou no box
 1. Instale o APK `dashhome-medicao-N` da execução mais recente (aba *Actions*).
@@ -33,16 +35,29 @@ Para medir a importação com milhares de canais sem depender de uma lista real,
 Em celular ou box com seletor de arquivos, também dá para baixar o `.gz` e usar "Escolher arquivo".
 
 ## Metas
+O aparelho de referência é o Mi TV Stick 4K (2 GB de RAM).
 - Sem crash e sem travar a tela durante a importação.
-- Pico de PSS dentro do orçamento provisório de 110 MB.
 - Tempo de importação: ainda sem meta. O emulador do CI é bem mais rápido que um box, então o número real vem do box e a meta sai dele.
+
+## O que já se sabe do pico de memória (emulador do CI)
+| Importação da lista grande | Pico de PSS |
+|---|---|
+| App recém-aberto | cerca de 155 MB (Java ~38, nativo ~87), só no 1º segundo e meio |
+| App já aberto | cerca de 90 MB, estável durante toda a importação |
+| Só leitura, sem gravar no banco | cerca de 87 MB |
+
+- O banco quase não pesa (90 contra 87 MB). O excesso só aparece com o app recém-aberto e cai na primeira coleta de lixo.
+- A explicação mais provável é o Android compilando o código na primeira execução, com a primeira coleta de lixo ainda não feita. É hipótese: não foi medida diretamente.
+- Depois da importação, o PSS volta a cerca de 60 MB.
+- Uma rodada isolada mediu 339 MB; as seguintes não repetiram. O número varia de uma rodada para outra, então uma medição sozinha não basta para comparar antes e depois.
 
 ## No CI
 O smoke test importa a lista grande (servida compactada pelo runner) e confere:
 - 20 000 canais e 10 000 filmes/séries contados;
 - importação em até 120 s (aviso acima de 40 s);
 - app vivo e sem crash depois, com um canal abrindo;
-- aviso se o pico de PSS passar de 110 MB.
+- aviso se o pico de PSS passar de 200 MB (serve para pegar regressão);
+- a mesma importação com o app já aberto e uma leitura sem banco, para comparar.
 
 Os números saem como anotações na página do build ("Smoke: lista grande"). A medição só existe nas builds de diagnóstico (`medicao` e `debug`).
 

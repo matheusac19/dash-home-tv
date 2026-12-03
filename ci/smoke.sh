@@ -53,9 +53,12 @@ adb shell am force-stop "$PKG"
 #    A lista é a de teste do repositório + um canal que só abre com os cabeçalhos pedidos
 #    (User-Agent e Referer no estilo Kodi): serve.py responde 403 sem eles e registra o que recebeu.
 mkdir -p "$OUT/serve"
+# Logo do canal "Cabecalho CI", servida pelo runner (serve.py registra cada pedido).
+python3 ci/gerar_listas.py logos "$OUT/serve/logos" --quantas 1
+cp "$OUT/serve/logos/logo-00.png" "$OUT/serve/logo.png"
 {
   cat ci/lista-teste.m3u
-  printf '#EXTINF:-1 tvg-chno="6" group-title="Testes",Cabecalho CI
+  printf '#EXTINF:-1 tvg-chno="6" tvg-logo="http://10.0.2.2:8765/logo.png" group-title="Testes",Cabecalho CI
 '
   printf 'http://10.0.2.2:8765/hdr.m3u8|User-Agent=DashTeste&Referer=http%%3A%%2F%%2Fteste.local%%2F
 '
@@ -136,6 +139,14 @@ if grep -q "^hdr NEGADO" "$OUT/serve.log"; then
   annotate warning "Smoke: cabeçalhos" "Houve pedido sem os cabeçalhos: $(grep -m1 "^hdr NEGADO" "$OUT/serve.log")"
 fi
 
+# Logo do canal "Cabecalho CI": baixada uma vez; depois vem do cache (memória ou disco).
+logo_gets=$(grep -c "^logo GET" "$OUT/serve.log")
+if [ "$logo_gets" -lt 1 ]; then
+  annotate warning "Smoke: logo" "O app não baixou a logo do canal de teste"
+elif [ "$logo_gets" -gt 1 ]; then
+  annotate warning "Smoke: logo" "A logo foi baixada $logo_gets vezes (o cache deveria evitar)"
+fi
+
 # Nenhuma credencial ou cabeçalho pode aparecer no log do app.
 if grep -qE "DashTeste|teste\.local" "$OUT/logcat.txt"; then
   annotate error "Smoke: vazamento" "Cabeçalho do canal apareceu no logcat"
@@ -153,7 +164,9 @@ BIG_CANAIS=20000
 BIG_VOD=10000
 BIG_AVISO_S=40
 BIG_LIMITE_S=120
-BIG_PSS_MAX_KB=$((110 * 1024))
+# Pico com o app recém-aberto: ~155 MB (com o app já aberto, ~90). Aparelho alvo tem 2 GB;
+# o aviso serve para pegar regressão, não é a meta do aparelho.
+BIG_PSS_MAX_KB=$((200 * 1024))
 
 python3 ci/gerar_listas.py grande "$BIG_CANAIS" "$OUT/serve/grande.m3u.gz" --vod "$BIG_VOD" --gz > "$OUT/gerar.txt" 2>&1
 big_bytes=$(stat -c %s "$OUT/serve/grande.m3u.gz")
@@ -175,6 +188,42 @@ adb logcat -d > "$OUT/logcat-grande.txt" 2>&1
 adb shell dumpsys meminfo "$PKG" > "$OUT/meminfo-grande.txt" 2>&1 || true
 adb exec-out screencap -p > "$OUT/tela-grande.png" 2>/dev/null || true
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
+
+# Home: as três fileiras precisam estar dentro da tela e com cartões (lido da hierarquia de
+# telas, sem depender de foto). Depois, segurar OK num canal marca favorito (o app registra
+# "favorito canal=... agora=true"). Por enquanto só avisa: vira erro depois de uma rodada verde.
+ui_dump() { # $1 = arquivo local; tenta 2 vezes (o dump falha às vezes com vídeo tocando)
+  for _ in 1 2; do
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 &&
+      adb pull /sdcard/ui.xml "$1" > /dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
+if ui_dump "$OUT/ui-home.xml"; then
+  ui_check=$(python3 ci/ui_check.py "$OUT/ui-home.xml" 2>&1)
+  ui_status=$?
+else
+  ui_check="uiautomator dump falhou (ferramenta, não o app)"
+  ui_status=1
+fi
+adb shell input keyevent KEYCODE_DPAD_DOWN
+sleep 1
+adb shell input keyevent --longpress KEYCODE_DPAD_CENTER
+sleep 3
+adb exec-out screencap -p > "$OUT/tela-favorito.png" 2>/dev/null || true
+favorite_line=$(adb logcat -d | grep -o "favorito canal=.*" | tail -1)
+if echo "$favorite_line" | grep -q "agora=true"; then
+  favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
+else
+  # Pode ser o "input --longpress" do adb chegando como clique simples (limitação da ferramenta).
+  favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log)."
+  ui_status=1
+fi
+if [ "$ui_status" -ne 0 ]; then
+  annotate warning "Smoke: Home" "$ui_check
+$favorite_check"
+fi
 
 # Experimento do pico: a mesma importação com o app já aberto e uma só de leitura (sem gravar
 # no banco). Separa o custo da abertura do app, do leitor e do banco.
@@ -221,7 +270,7 @@ else
     annotate warning "Smoke: lista grande" "Importação levou ${big_s} s (aviso a partir de ${BIG_AVISO_S} s)"
   fi
   if [ -n "$big_peak_kb" ] && [ "$big_peak_kb" -gt "$BIG_PSS_MAX_KB" ]; then
-    annotate warning "Smoke: lista grande" "Pico de PSS na importação: $((big_peak_kb / 1024)) MB (meta provisória: $((BIG_PSS_MAX_KB / 1024)) MB)"
+    annotate warning "Smoke: lista grande" "Pico de PSS na importação: $((big_peak_kb / 1024)) MB (aviso acima de $((BIG_PSS_MAX_KB / 1024)) MB)"
   fi
 fi
 
@@ -250,6 +299,9 @@ $big_timeline
 Memória depois da importação:
 $big_summary
 $big_probe
+Home:
+$ui_check
+$favorite_check
 Experimento (2ª importação com o app aberto; leitura sem banco):
 $experiment"
 fi

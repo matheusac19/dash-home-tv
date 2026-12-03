@@ -10,6 +10,7 @@ import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.CredentialStore
 import com.dashhome.tv.core.sources.m3u.M3uClient
 import com.dashhome.tv.core.sources.xtream.XtreamClient
+import com.dashhome.tv.core.ui.LogoLoader
 import java.util.concurrent.TimeUnit
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -46,8 +47,28 @@ class AppContainer(app: Application) {
     val live by lazy { LiveRepository(DashDatabase.create(app).liveDao(), xtream, m3u) }
     val importer by lazy { SourceImporter(app, this) }
 
+    private val logosLazy = lazy {
+        val res = app.resources
+        LogoLoader(
+            http = httpClient,
+            cacheDir = app.cacheDir,
+            maxWidthPx = res.getDimensionPixelSize(com.dashhome.tv.core.ui.R.dimen.dash_logo_width),
+            maxHeightPx = res.getDimensionPixelSize(com.dashhome.tv.core.ui.R.dimen.dash_logo_height),
+            memoryBytes = LOGO_MEMORY_BYTES,
+        )
+    }
+
+    /** Logos dos canais: cache em memória com teto ([LOGO_MEMORY_BYTES]) e em disco (20 MB). */
+    val logos: LogoLoader by logosLazy
+
+    /** Pouca memória no sistema: solta o que dá para recarregar (as logos voltam do disco). */
+    fun trimMemory() {
+        if (logosLazy.isInitialized()) logos.clearMemory()
+    }
+
     private companion object {
         val USER_AGENT = "DashHomeTV/${BuildConfig.VERSION_NAME} (Android TV)"
+        const val LOGO_MEMORY_BYTES = 6 * 1024 * 1024
     }
 }
 
@@ -63,7 +84,7 @@ class DashApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Por enquanto só registra. Na Fase 2 limpa o cache de imagens aqui.
         if (BuildConfig.DIAGNOSTICS) Log.i(MemoryProbe.TAG, "onTrimMemory level=$level")
+        if (level >= TRIM_MEMORY_RUNNING_LOW) container.trimMemory()
     }
 }
