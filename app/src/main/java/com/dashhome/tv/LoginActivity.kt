@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -100,6 +101,27 @@ class LoginActivity : Activity() {
         showSection(sections.first().second)
         sections.first().first.requestFocus()
         scope.launch { showActiveSource() }
+    }
+
+    /**
+     * ← no conteúdo volta para o item da seção aberta. Sem isso, o foco ia para o item do menu
+     * mais próximo na tela (outra seção), e focar um item abre a seção dele.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.action == KeyEvent.ACTION_DOWN) {
+            val focused = currentFocus
+            val activeNav = sections.firstOrNull { it.first.isActivated }?.first
+            // Num campo com texto, ← move o cursor até o começo antes de sair.
+            val cursorCanMove = focused is EditText && focused.selectionStart > 0
+            if (focused != null && activeNav != null && !cursorCanMove && sections.none { it.first === focused }) {
+                val target = focused.focusSearch(View.FOCUS_LEFT)
+                if (target != null && sections.any { it.first === target }) {
+                    activeNav.requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

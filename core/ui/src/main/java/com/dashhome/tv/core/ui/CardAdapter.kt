@@ -113,10 +113,10 @@ class CardAdapter(
         val subtitle = holder.subtitle ?: return
         val info = detail?.invoke(item)
         subtitle.text = info?.text?.takeIf { it.isNotEmpty() } ?: item.subtitle
-        val progress = info?.progress
-        holder.progress?.apply {
-            visibility = if (progress == null) View.INVISIBLE else View.VISIBLE
-            if (progress != null) this.progress = (progress.coerceIn(0f, 1f) * max).toInt()
+        val fraction = info?.progress
+        holder.progress?.let { bar ->
+            bar.visibility = if (fraction == null) View.INVISIBLE else View.VISIBLE
+            if (fraction != null) bar.progress = (fraction.coerceIn(0f, 1f) * bar.max).toInt()
         }
     }
 

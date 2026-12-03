@@ -333,7 +333,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             when (key) {
                 RowKey.Favorites -> CardItem(ID_FAVORITES, getString(R.string.category_favorites), "")
                 RowKey.Recents -> CardItem(ID_RECENTS, getString(R.string.category_recents), "")
-                is RowKey.Category -> CardItem(index.toLong(), key.entity.name, "")
+                is RowKey.Category -> CardItem(index.toLong(), displayCategory(key.entity.name), "")
             }
         }
         categoryAdapter = CardAdapter(cards, compact = true) { channelRow.requestFocus() }
@@ -351,6 +351,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
             val index = categoryItems.indexOfFirst { it.sameAs(keep) }
             if (index >= 0) {
                 categoryRow.selectedPosition = index
+                // Adapter novo (e índices deslocados se "★ Favoritos" acabou de entrar): refaz o destaque.
+                markShownCategory(shownRow ?: keep)
                 return
             }
         }
@@ -386,7 +388,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         channelRowTitle.text = when (key) {
             RowKey.Favorites -> getString(R.string.category_favorites)
             RowKey.Recents -> getString(R.string.category_recents)
-            is RowKey.Category -> key.entity.name
+            is RowKey.Category -> displayCategory(key.entity.name)
         }
         rowJob?.cancel()
         loadingPage = false
@@ -771,7 +773,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val category = categoryItems.firstNotNullOfOrNull { key ->
             (key as? RowKey.Category)?.entity?.takeIf { it.id == channel.categoryId }?.name
         }
-        v.category.text = category?.substringAfter("Pluto TV · ").orEmpty()
+        v.category.text = category?.let(::displayCategory).orEmpty()
         v.category.visibility = if (category.isNullOrEmpty()) View.GONE else View.VISIBLE
         v.initials.text = CardAdapter.initialsOf(channel.name)
         v.showLogo(false)
@@ -839,6 +841,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
         currentChannel?.let { nowPlaying.text = getString(R.string.live_now, neighborLabel(it)) }
         topBar.visibility = if (panel || bannerShown) View.VISIBLE else View.GONE
     }
+
+    /** "Pluto TV · Filmes" → "Filmes": na tela, o prefixo repetido só ocupa espaço. */
+    private fun displayCategory(name: String): String = name.removePrefix(PLUTO_GROUP_PREFIX).ifBlank { name }
 
     /** Destaca no chip de categorias a fileira que está aberta. */
     private fun markShownCategory(key: RowKey) {
@@ -1007,6 +1012,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val ID_PROXY = -5L
         const val CATEGORY_DEBOUNCE_MS = 200L
         const val BANNER_MS = 4_000L
+        const val PLUTO_GROUP_PREFIX = "Pluto TV · "
         const val EPG_TICK_MS = 60_000L
         const val STATUS_MS = 4_000L
 
