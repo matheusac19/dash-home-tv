@@ -13,6 +13,7 @@ Antes das funcionalidades, o pico da importação grande foi medido por etapa. O
 ## 1. Tela
 - **Três fileiras com altura fixa:** ações, categorias e canais. Antes as fileiras mediam a altura pelo conteúdo, e a de canais não aparecia nas fotos do celular.
 - **Seleção no começo:** o cartão selecionado fica alinhado no começo da fileira, não no meio, para não sobrar pedaço de cartão cortado à esquerda.
+- **↑/↓ fixos entre as fileiras:** ações ⇄ categorias ⇄ canais, sem depender da posição na tela. Em tela baixa (emulador do CI, celular deitado), a fileira de canais fica cortada embaixo, e o ↓ das categorias ia para as ações.
 - **Linha de ações:** "Atualizar lista" e "Trocar de lista" saíram do fim das categorias para uma linha acima delas, com ↑. O controle do Mi Stick não tem tecla de menu.
 - **Painel de diagnóstico:** menor, para não cobrir as fileiras. Só aparece nas builds de medição.
 

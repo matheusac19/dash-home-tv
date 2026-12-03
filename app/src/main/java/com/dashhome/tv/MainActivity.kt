@@ -494,6 +494,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             event.keyCode == KeyEvent.KEYCODE_ENTER ||
             event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (confirm && BuildConfig.DIAGNOSTICS) logConfirmKey(event)
+        if (moveBetweenRows(event)) return true
         if (!confirm || !::overlay.isInitialized || overlay.visibility != View.VISIBLE || !channelRow.hasFocus()) {
             return super.dispatchKeyEvent(event)
         }
@@ -515,16 +516,44 @@ class MainActivity : Activity(), PlayerManager.Listener {
         return true
     }
 
+    /**
+     * ↑/↓ com o painel aberto: ações ⇄ categorias ⇄ canais, sempre nessa ordem. Não depende da
+     * busca de foco por posição na tela, que em tela baixa (celular deitado, fileira de canais
+     * cortada embaixo) mandava o ↓ das categorias para as ações.
+     * @return true se a tecla foi usada aqui.
+     */
+    private fun moveBetweenRows(event: KeyEvent): Boolean {
+        val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+        if (!down && event.keyCode != KeyEvent.KEYCODE_DPAD_UP) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (!::overlay.isInitialized || overlay.visibility != View.VISIBLE) return false
+        val rows = listOf(actionRow, categoryRow, channelRow)
+        val from = rows.indexOfFirst { it.hasFocus() }
+        if (from < 0) return false
+        val to = rows.getOrNull(if (down) from + 1 else from - 1) ?: return true // já na ponta
+        if ((to.adapter?.itemCount ?: 0) == 0) return true // fileira vazia: fica onde está
+        to.requestFocus()
+        return true
+    }
+
+    /** Nome da fileira que contém [view] (para log de diagnóstico). */
+    private fun rowName(view: View?): String {
+        var v: View? = view
+        while (v != null) {
+            when (v) {
+                channelRow -> return "canais"
+                categoryRow -> return "categorias"
+                actionRow -> return "acoes"
+            }
+            v = v.parent as? View
+        }
+        return view?.javaClass?.simpleName ?: "nenhum"
+    }
+
     /** Smoke test: como o OK chegou (repetição, "segurar", painel e fileira com foco). */
     private fun logConfirmKey(event: KeyEvent) {
         val ready = ::overlay.isInitialized
-        val focus = when {
-            !ready -> "?"
-            channelRow.hasFocus() -> "canais"
-            categoryRow.hasFocus() -> "categorias"
-            actionRow.hasFocus() -> "acoes"
-            else -> currentFocus?.javaClass?.simpleName ?: "nenhum"
-        }
+        val focus = if (ready) rowName(currentFocus) else "?"
         val action = when (event.action) {
             KeyEvent.ACTION_DOWN -> "down"
             KeyEvent.ACTION_UP -> "up"
@@ -590,6 +619,12 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
     private fun setUpDiagnostics() {
         if (!BuildConfig.DIAGNOSTICS) return
+        // Smoke test: de qual fileira para qual o foco foi (só quando muda de fileira).
+        overlay.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
+            val from = rowName(oldFocus)
+            val to = rowName(newFocus)
+            if (from != to) Log.i(TAG, "foco de=$from para=$to")
+        }
         val stats = findViewById<TextView>(R.id.memory_stats)
         stats.visibility = View.VISIBLE
         memoryProbe = MemoryProbe(

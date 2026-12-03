@@ -206,6 +206,9 @@ if ui_dump "$OUT/ui-home.xml"; then
   if [ $? -ne 0 ]; then
     annotate error "Smoke: Home" "$ui_check"
     status=1
+  elif echo "$ui_check" | grep -q "^AVISO:"; then
+    # Emulador do CI tem tela baixa (~320 dp): o Stick (540 dp) não corta. Só avisa.
+    annotate warning "Smoke: Home" "$ui_check"
   fi
 else
   ui_check="uiautomator dump falhou (ferramenta, não o app)"
@@ -223,13 +226,13 @@ sleep 3
 adb exec-out screencap -p > "$OUT/tela-favorito.png" 2>/dev/null || true
 favorite_line=$(adb logcat -d | grep -o "favorito canal=.*" | tail -1)
 # Como o OK chegou ao app (só nas builds de medição): repetição, "segurar", painel e foco.
-confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*" | tail -4)
+confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*\|foco de=.*" | tail -8)
 if echo "$favorite_line" | grep -q "agora=true"; then
   favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
 else
   favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log).
 Foco depois de ↓: $focus_after_down
-Teclas OK recebidas pelo app:
+Foco e teclas OK no app:
 ${confirm_keys:-(nenhuma)}"
   ui_status=1
 fi

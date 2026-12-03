@@ -43,8 +43,25 @@ def main():
             label, node.get("bounds"), cards, "" if inside else " (FORA DA TELA)"))
         if not inside or cards == 0:
             ok = False
+    clipped = clipped_channel_row(nodes)
+    if clipped:
+        print("AVISO: " + clipped)
     print("Foco: %s" % focused_row(root))
     return 0 if ok else 1
+
+
+def clipped_channel_row(nodes):
+    """A fileira de canais mede ~1,94x a de categorias (132/68 dp). Bem menos que isso = cortada
+    pela borda da tela (o uiautomator devolve a parte visível). Não depende da densidade."""
+    def height(row_id):
+        node = next((n for n in nodes if n.get("resource-id", "").endswith(":id/" + row_id)), None)
+        b = bounds(node) if node is not None else None
+        return b[3] - b[1] if b else 0
+    channels, categories = height("channel_row"), height("category_row")
+    if categories > 0 and channels < 1.8 * categories:
+        return "fileira de canais cortada (altura %d, esperado ~%d): a tela é baixa para o painel" % (
+            channels, round(categories * 132 / 68))
+    return ""
 
 
 def focused_row(root):
