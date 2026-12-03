@@ -214,15 +214,23 @@ fi
 ui_status=0
 adb shell input keyevent KEYCODE_DPAD_DOWN
 sleep 1
+focus_after_down="?"
+if ui_dump "$OUT/ui-favorito.xml"; then
+  focus_after_down=$(python3 ci/ui_check.py "$OUT/ui-favorito.xml" 2>&1 | grep "^Foco:" | sed 's/^Foco: //')
+fi
 adb shell input keyevent --longpress KEYCODE_DPAD_CENTER
 sleep 3
 adb exec-out screencap -p > "$OUT/tela-favorito.png" 2>/dev/null || true
 favorite_line=$(adb logcat -d | grep -o "favorito canal=.*" | tail -1)
+# Como o OK chegou ao app (só nas builds de medição): repetição, "segurar", painel e foco.
+confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*" | tail -4)
 if echo "$favorite_line" | grep -q "agora=true"; then
   favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
 else
-  # Pode ser o "input --longpress" do adb chegando como clique simples (limitação da ferramenta).
-  favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log)."
+  favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log).
+Foco depois de ↓: $focus_after_down
+Teclas OK recebidas pelo app:
+${confirm_keys:-(nenhuma)}"
   ui_status=1
 fi
 if [ "$ui_status" -ne 0 ]; then

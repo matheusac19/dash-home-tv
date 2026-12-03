@@ -42,14 +42,15 @@ O aparelho de referência é o Mi TV Stick 4K (2 GB de RAM).
 ## O que já se sabe do pico de memória (emulador do CI)
 | Importação da lista grande | Pico de PSS |
 |---|---|
-| App recém-aberto | cerca de 155 MB (Java ~38, nativo ~87), só no 1º segundo e meio |
+| App recém-aberto, **sem** a coleta periódica | de 150 a 434 MB, só no 1º segundo e meio (varia de uma rodada para outra) |
+| App recém-aberto, **com** a coleta periódica | 92 MB (Java 21, nativo 41) na 1ª rodada |
 | App já aberto | cerca de 90 MB, estável durante toda a importação |
 | Só leitura, sem gravar no banco | cerca de 87 MB |
 
-- O banco quase não pesa (90 contra 87 MB). O excesso só aparece com o app recém-aberto e cai na primeira coleta de lixo.
-- A explicação mais provável é o Android compilando o código na primeira execução, com a primeira coleta de lixo ainda não feita. É hipótese: não foi medida diretamente.
+- O banco quase não pesa (90 contra 87 MB). Sem a coleta periódica, o excesso só aparecia com o app recém-aberto, porque a coleta de lixo do Android não acompanhava a leitura.
+- **Correção:** a importação pede uma coleta de lixo a cada 4 000 entradas (`LiveRepository.GC_EVERY_ENTRIES`). Custa pouco tempo, e o pico ficou igual ao do app já aberto.
+- Como o número variava muito, a correção só conta como confirmada depois de mais rodadas baixas no CI e da medição no Stick.
 - Depois da importação, o PSS volta a cerca de 60 MB.
-- Uma rodada isolada mediu 339 MB; as seguintes não repetiram. O número varia de uma rodada para outra, então uma medição sozinha não basta para comparar antes e depois.
 
 ## No CI
 O smoke test importa a lista grande (servida compactada pelo runner) e confere:

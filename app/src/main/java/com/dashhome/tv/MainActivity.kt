@@ -493,6 +493,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
             event.keyCode == KeyEvent.KEYCODE_ENTER ||
             event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (confirm && BuildConfig.DIAGNOSTICS) logConfirmKey(event)
         if (!confirm || !::overlay.isInitialized || overlay.visibility != View.VISIBLE || !channelRow.hasFocus()) {
             return super.dispatchKeyEvent(event)
         }
@@ -512,6 +513,28 @@ class MainActivity : Activity(), PlayerManager.Listener {
             }
         }
         return true
+    }
+
+    /** Smoke test: como o OK chegou (repetição, "segurar", painel e fileira com foco). */
+    private fun logConfirmKey(event: KeyEvent) {
+        val ready = ::overlay.isInitialized
+        val focus = when {
+            !ready -> "?"
+            channelRow.hasFocus() -> "canais"
+            categoryRow.hasFocus() -> "categorias"
+            actionRow.hasFocus() -> "acoes"
+            else -> currentFocus?.javaClass?.simpleName ?: "nenhum"
+        }
+        val action = when (event.action) {
+            KeyEvent.ACTION_DOWN -> "down"
+            KeyEvent.ACTION_UP -> "up"
+            else -> event.action.toString()
+        }
+        Log.i(
+            TAG,
+            "tecla_ok acao=$action repeticao=${event.repeatCount} longa=${event.isLongPress} " +
+                "painel=${ready && overlay.visibility == View.VISIBLE} foco=$focus",
+        )
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

@@ -4,10 +4,11 @@ Aparelho de referência: Mi TV Stick 4K (2 GB de RAM). O CI continua com um emul
 
 ## 0. Pico de memória da importação
 Antes das funcionalidades, o pico da importação grande foi medido por etapa. Os números estão em [LISTA-GRANDE.md](LISTA-GRANDE.md).
-- O pico só aparece com o app recém-aberto (~155 MB, 1º segundo e meio). Com o app já aberto, ~90 MB.
+- O pico só aparecia com o app recém-aberto (de 150 a 434 MB, no 1º segundo e meio). Com o app já aberto, ~90 MB.
 - O banco quase não pesa.
-- Nenhuma mudança de código por enquanto. O aviso do CI subiu para 200 MB, para pegar regressão.
-- Se o Stick mostrar pico alto, o próximo passo é um *baseline profile*, que compila antes o código da leitura.
+- **Correção:** coleta de lixo pedida a cada 4 000 entradas durante a importação. Na 1ª rodada, o pico com o app recém-aberto caiu para 92 MB.
+- O aviso do CI fica em 200 MB, para pegar regressão.
+- Se o Stick ainda mostrar pico alto, o próximo passo é um *baseline profile*, que compila antes o código da leitura.
 
 ## 1. Tela
 - **Três fileiras com altura fixa:** ações, categorias e canais. Antes as fileiras mediam a altura pelo conteúdo, e a de canais não aparecia nas fotos do celular.

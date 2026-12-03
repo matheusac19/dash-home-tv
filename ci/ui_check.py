@@ -43,7 +43,24 @@ def main():
             label, node.get("bounds"), cards, "" if inside else " (FORA DA TELA)"))
         if not inside or cards == 0:
             ok = False
+    print("Foco: %s" % focused_row(root))
     return 0 if ok else 1
+
+
+def focused_row(root):
+    """Fileira que contém a View com foco (ou o id dela, se estiver fora das fileiras)."""
+    parents = {child: parent for parent in root.iter() for child in parent}
+    node = next((n for n in root.iter("node") if n.get("focused") == "true"), None)
+    if node is None:
+        return "nenhuma View com foco"
+    first_id = node.get("resource-id", "") or node.get("class", "")
+    while node is not None:
+        rid = node.get("resource-id", "")
+        for row_id, label in ROWS:
+            if rid.endswith(":id/" + row_id):
+                return "fileira de " + label
+        node = parents.get(node)
+    return "fora das fileiras (" + first_id + ")"
 
 
 if __name__ == "__main__":
