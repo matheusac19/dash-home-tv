@@ -242,21 +242,23 @@ pub fn parse_xmltv<R: Read>(
     let mut chunk = vec![0u8; 32 * 1024];
 
     'read: loop {
-        // Consome todos os blocos completos que já estão no buffer.
+        // Consome todos os blocos completos que já estão no buffer. `pos` avança sem mover
+        // bytes; o buffer só é compactado uma vez por leitura (não uma vez por programa).
+        let mut pos = 0usize;
         loop {
-            let Some(start) = find_bytes(&buf, PROGRAMME_OPEN) else {
+            let Some(rel_start) = find_bytes(&buf[pos..], PROGRAMME_OPEN) else {
                 // Guarda só o finalzinho: a abertura pode ter vindo partida entre dois pedaços.
-                let keep = buf.len().min(PROGRAMME_OPEN.len() - 1);
-                buf.drain(..buf.len() - keep);
+                pos = pos.max(buf.len().saturating_sub(PROGRAMME_OPEN.len() - 1));
                 break;
             };
+            let start = pos + rel_start;
             let close = find_bytes(&buf[start..], PROGRAMME_CLOSE);
             // Outra abertura antes do fechamento: a primeira ficou órfã e é descartada.
             let inner_from = start + PROGRAMME_OPEN.len();
             let inner_to = close.map_or(buf.len(), |rel| start + rel);
             if inner_from < inner_to {
                 if let Some(inner) = find_bytes(&buf[inner_from..inner_to], PROGRAMME_OPEN) {
-                    buf.drain(..inner_from + inner);
+                    pos = inner_from + inner;
                     continue;
                 }
             }
@@ -273,18 +275,19 @@ pub fn parse_xmltv<R: Read>(
                             break 'read;
                         }
                     }
-                    buf.drain(..end);
+                    pos = end;
                 }
                 None if buf.len() - start > MAX_BLOCK_BYTES => {
                     // Bloco sem fechamento: pula esta abertura e segue procurando.
-                    buf.drain(..start + PROGRAMME_OPEN.len());
+                    pos = inner_from;
                 }
                 None => {
-                    buf.drain(..start);
+                    pos = start;
                     break;
                 }
             }
         }
+        buf.drain(..pos);
 
         let n = match reader.read(&mut chunk) {
             Ok(0) => break,
@@ -1031,6 +1034,21 @@ mod tests {
         // Lixo com cabeçalho gzip: não trava nem entra em pânico.
         let (_, broken) = parse_xmltv_maybe_gzip(Cursor::new(vec![0x1f, 0x8b, 0, 1, 2, 3]), 0, i64::MAX, None, 10);
         assert_eq!(broken, 0);
+    }
+
+    /// Desempenho: `cargo test --release big_guide_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn big_guide_speed() {
+        let one = format!(
+            "{}\n",
+            programme("fora.br", "20261203120000", "20261203130000", &"Programa longo ".repeat(10))
+        );
+        let xml = one.repeat(100 * 1024 * 1024 / one.len());
+        let allowed: HashSet<String> = ["a.br".to_string()].into_iter().collect();
+        let started = std::time::Instant::now();
+        let (_, total) = parse_xmltv(Cursor::new(xml.as_bytes()), 0, i64::MAX, Some(&allowed), MAX_PROGRAMS);
+        println!("{} MB em {:?} ({total} programas)", xml.len() / 1024 / 1024, started.elapsed());
     }
 
     #[test]

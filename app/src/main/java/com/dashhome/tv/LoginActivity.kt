@@ -156,6 +156,8 @@ class LoginActivity : Activity() {
             .setPositiveButton(R.string.settings_erase_confirm) { _, _ -> eraseAll() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            // No controle remoto, um OK por reflexo não pode apagar tudo: o foco começa em Cancelar.
+            .getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
     }
 
     /** Apaga conta, lista, favoritos, recentes e guia; a Home reabre com os canais públicos. */

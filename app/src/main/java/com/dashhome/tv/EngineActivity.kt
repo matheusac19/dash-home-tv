@@ -142,14 +142,15 @@ class EngineActivity : Activity() {
         val nowSec = System.currentTimeMillis() / 1000L
         val xmlSample = """
             <tv>
-              <programme start="20200101000000 +0000" stop="20990101000000 +0000" channel="Globosp.br">
+              <programme start="20200101000000 +0000" stop="20990101000000 +0000" channel="__diag__.rust">
                 <title>Programa Teste Rust</title>
                 <desc>Guia carregado via parser XMLTV streaming.</desc>
               </programme>
             </tv>
         """.trimIndent()
         val imported = NativeEngine.importXmltv(xmlSample, nowSec - 3600, nowSec + 86400)
-        val nn = NativeEngine.getNowNext("Globosp.br", nowSec)
+        // Canal que nenhuma lista tem: o teste não aparece no guia de verdade.
+        val nn = NativeEngine.getNowNext("__diag__.rust", nowSec)
         lines += "EPG BR + XMLTV: OK ($epgGlobo, $epgSportv | $imported prog | Agora: ${nn?.nowTitle ?: "-"})"
 
         // 5. Texto, entidades HTML e ordenação natural
