@@ -99,10 +99,6 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
         diagnosticUrl = intent.diagnosticUrl()
         val importUrl = intent.diagnosticImportUrl()
-        if (container.accounts.source() == null && diagnosticUrl == null && importUrl == null) {
-            openLogin()
-            return
-        }
 
         setContentView(R.layout.activity_main)
         surfaceView = findViewById(R.id.video_surface)
@@ -126,7 +122,12 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
         player.listener = this
         setUpDiagnostics()
-        if (importUrl != null) importForDiagnostics(importUrl) else scope.launch { loadCategories() }
+        when {
+            importUrl != null -> importForDiagnostics(importUrl)
+            diagnosticUrl != null -> scope.launch { loadCategories() }
+            container.accounts.source() == null -> loadPublicFreeOnStartup()
+            else -> scope.launch { loadCategories() }
+        }
     }
 
     override fun onStart() {
@@ -205,9 +206,12 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 // Xtream: URLs montadas agora, com a conta cifrada; nunca ficam no banco.
                 is AccountRepository.Source.Xtream -> container.accounts.liveExtensions()
                     .map { LiveSource(source.account.liveStreamUrl(channel.streamId, it)) }
-                // Lista M3U (link ou arquivo): versões do canal (FHD, HD, SD...) na ordem de
-                // preferência, cada uma com os cabeçalhos que a lista pediu.
-                is AccountRepository.Source.M3u, is AccountRepository.Source.M3uFile -> {
+                // Lista M3U (link, arquivo ou canais públicos Pluto TV): versões do canal na ordem
+                // de preferência, cada uma com os cabeçalhos que a lista pediu.
+                is AccountRepository.Source.M3u,
+                is AccountRepository.Source.M3uFile,
+                AccountRepository.Source.PublicFree,
+                -> {
                     val raw = live.sources(channel.streamId).map { LiveSource(it.url, it.headers) }
                     if (raw.any { NativeEngine.isPlutoUrl(it.url) }) {
                         withContext(Dispatchers.IO) {
@@ -222,7 +226,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
                     }
                 }
                 null -> {
-                    openLogin()
+                    loadPublicFreeOnStartup()
                     return@launch
                 }
             }
@@ -264,15 +268,13 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val cards = listOf(
             CardItem(ID_REFRESH, getString(R.string.action_refresh), ""),
             CardItem(ID_PROXY, proxyLabel, ""),
-            CardItem(ID_ENGINE, getString(R.string.action_engine), ""),
-            CardItem(ID_LOGOUT, getString(R.string.action_logout), ""),
+            CardItem(ID_SETTINGS, getString(R.string.action_settings), ""),
         )
         val adapter = CardAdapter(cards, compact = true) { card ->
             when (card.id) {
                 ID_REFRESH -> refreshList()
                 ID_PROXY -> toggleHlsProxy()
-                ID_ENGINE -> startActivity(Intent(this, EngineActivity::class.java))
-                ID_LOGOUT -> logout()
+                ID_SETTINGS -> openSettings()
             }
         }
         actionAdapter = adapter
@@ -477,7 +479,6 @@ class MainActivity : Activity(), PlayerManager.Listener {
     }
 
     private fun refreshList() {
-        if (container.accounts.source() == null) return openLogin()
         if (syncJob?.isActive == true) return
         showStatus(getString(R.string.status_syncing), autoHide = false)
         syncJob = scope.launch {
@@ -497,6 +498,31 @@ class MainActivity : Activity(), PlayerManager.Listener {
         }
     }
 
+    /** Primeira abertura sem lista cadastrada: carrega canais públicos (Pluto TV) direto na Home. */
+    private fun loadPublicFreeOnStartup() {
+        if (importing) return
+        importing = true
+        showStatus(getString(R.string.status_loading_public), autoHide = false)
+        syncJob = scope.launch {
+            val outcome = container.importer.importPublicFree { message ->
+                runOnUiThread { showStatus(message, autoHide = false) }
+            }
+            importing = false
+            when (outcome) {
+                is SourceImporter.Outcome.Imported -> showImported(outcome)
+                is SourceImporter.Outcome.Error -> showStatus(outcome.message, autoHide = true)
+                SourceImporter.Outcome.NotModified -> Unit
+            }
+            shownRow = null
+            loadCategories()
+            startInitialChannel()
+        }
+    }
+
+    private fun openSettings() {
+        startActivity(Intent(this, LoginActivity::class.java))
+    }
+
     private fun showImported(outcome: SourceImporter.Outcome.Imported) {
         val text = if (outcome.vodSkipped > 0) {
             getString(R.string.status_synced_vod, outcome.channels, outcome.vodSkipped)
@@ -504,23 +530,6 @@ class MainActivity : Activity(), PlayerManager.Listener {
             getString(R.string.status_synced, outcome.channels)
         }
         showStatus(text, autoHide = true)
-    }
-
-    private fun logout() {
-        player.stop()
-        container.accounts.logout()
-        scope.launch {
-            live.clear()
-            openLogin()
-        }
-    }
-
-    private fun openLogin() {
-        startActivity(
-            Intent(this, LoginActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-        )
-        finish()
     }
 
     // ---------- Controle remoto ----------
@@ -808,11 +817,10 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val EXTRA_IMPORT_URL = "m3u_url"
         const val EXTRA_PARSE_URL = "m3u_parse_url"
         const val ID_REFRESH = -1L
-        const val ID_LOGOUT = -2L
+        const val ID_SETTINGS = -2L
         const val ID_FAVORITES = -3L
         const val ID_RECENTS = -4L
         const val ID_PROXY = -5L
-        const val ID_ENGINE = -6L
         const val CATEGORY_DEBOUNCE_MS = 200L
         const val BANNER_MS = 3_000L
         const val STATUS_MS = 4_000L

@@ -30,6 +30,9 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         class M3uFile(val name: String) : Source {
             override fun toString(): String = "M3uFile(***)"
         }
+
+        /** Grade aberta padrão (Pluto TV oficial + streams públicos livres), atualizável online. */
+        data object PublicFree : Source
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -40,7 +43,10 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
     @Volatile
     private var cachedM3u: Source.M3u? = null
 
-    fun source(): Source? = account()?.let { Source.Xtream(it) } ?: m3u() ?: file()
+    fun source(): Source? = account()?.let { Source.Xtream(it) } ?: m3u() ?: file() ?: publicFree()
+
+    private fun publicFree(): Source.PublicFree? =
+        if (prefs.getBoolean(KEY_PUBLIC_FREE, false)) Source.PublicFree else null
 
     /** Conta Xtream, se a fonte atual for Xtream. */
     fun account(): XtreamAccount? {
@@ -109,6 +115,17 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         cachedXtream = null
         cachedM3u = null
         prefs.edit().clear().apply()
+    }
+
+    /** Define a grade pública aberta (Pluto TV + streams livres) como fonte ativa. */
+    fun savePublicFree() {
+        credentials.put(KEY_FILE, null)
+        credentials.put(KEY_ACCOUNT, null)
+        credentials.put(KEY_M3U, null)
+        cachedFile = null
+        cachedXtream = null
+        cachedM3u = null
+        prefs.edit().clear().putBoolean(KEY_PUBLIC_FREE, true).apply()
     }
 
     /** Depois de "Atualizar lista": guarda os novos validadores e o guia indicado pela lista. */
@@ -180,5 +197,6 @@ class AccountRepository(context: Context, private val credentials: CredentialSto
         const val KEY_LAST_SYNC = "last_sync"
         const val KEY_ETAG = "m3u_etag"
         const val KEY_LAST_MODIFIED = "m3u_last_modified"
+        const val KEY_PUBLIC_FREE = "public_free"
     }
 }

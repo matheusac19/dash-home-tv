@@ -28,6 +28,7 @@ class LoginActivity : Activity() {
     private lateinit var password: EditText
     private lateinit var submit: Button
     private lateinit var pickFile: Button
+    private lateinit var usePublic: Button
     private lateinit var openEngine: Button
     private lateinit var status: TextView
 
@@ -40,11 +41,13 @@ class LoginActivity : Activity() {
         password = findViewById(R.id.login_password)
         submit = findViewById(R.id.login_submit)
         pickFile = findViewById(R.id.login_pick_file)
+        usePublic = findViewById(R.id.login_use_public)
         openEngine = findViewById(R.id.login_open_engine)
         status = findViewById(R.id.login_status)
 
         submit.setOnClickListener { login() }
         pickFile.setOnClickListener { chooseFile() }
+        usePublic.setOnClickListener { loadPublicChannels() }
         openEngine.setOnClickListener { startActivity(Intent(this, EngineActivity::class.java)) }
         password.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -106,6 +109,21 @@ class LoginActivity : Activity() {
         }
     }
 
+    private fun loadPublicChannels() {
+        if (!submit.isEnabled) return
+        hideKeyboard()
+        setBusy(true)
+        scope.launch {
+            val outcome = container.importer.importPublicFree { message ->
+                runOnUiThread { status.text = message }
+            }
+            when (outcome) {
+                is SourceImporter.Outcome.Imported, SourceImporter.Outcome.NotModified -> openHome()
+                is SourceImporter.Outcome.Error -> fail(outcome.message)
+            }
+        }
+    }
+
     private fun openHome() {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -122,6 +140,7 @@ class LoginActivity : Activity() {
     private fun setBusy(busy: Boolean) {
         submit.isEnabled = !busy
         pickFile.isEnabled = !busy
+        usePublic.isEnabled = !busy
         openEngine.isEnabled = !busy
         server.isEnabled = !busy
         user.isEnabled = !busy

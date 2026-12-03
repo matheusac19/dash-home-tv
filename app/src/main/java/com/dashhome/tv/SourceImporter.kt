@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.LiveRepository
+import com.dashhome.tv.core.engine.NativeEngine
 import com.dashhome.tv.core.sources.SourceException
 import com.dashhome.tv.core.sources.SourceLinks
 import com.dashhome.tv.core.sources.m3u.M3uClient
@@ -20,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.Buffer
 import okio.buffer
 import okio.source
 
@@ -146,6 +148,41 @@ class SourceImporter(private val context: Context, private val container: AppCon
         return fromProvider ?: uri.lastPathSegment?.substringAfterLast('/') ?: "lista.m3u"
     }
 
+    /**
+     * Carrega a grade aberta padrão via motor Rust: canais gratuitos oficiais da Pluto TV (para a
+     * região do aparelho) + streams públicos livres de fallback caso a Pluto TV esteja indisponível.
+     */
+    suspend fun importPublicFree(onStatus: (String) -> Unit): Outcome =
+        tracked("publico") { loadPublicFree(onStatus) }
+
+    private suspend fun loadPublicFree(onStatus: (String) -> Unit): Outcome {
+        onStatus(context.getString(R.string.status_loading_public))
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                val plutoM3u = NativeEngine.fetchPlutoM3u()
+                val combined = if (!plutoM3u.isNullOrBlank()) {
+                    plutoM3u.trimEnd() + "\n" + PUBLIC_FALLBACK_ENTRIES
+                } else {
+                    "#EXTM3U\n" + PUBLIC_FALLBACK_ENTRIES
+                }
+                val buffer = Buffer().writeUtf8(combined)
+                live.syncM3uFile(buffer, onProgress = { onStatus(progress(it)) }, onPhase = onPhase)
+            }
+            when (result) {
+                LiveRepository.M3uSyncResult.NotModified -> Outcome.NotModified
+                is LiveRepository.M3uSyncResult.Done -> {
+                    accounts.savePublicFree()
+                    accounts.lastSyncAtMillis = System.currentTimeMillis()
+                    Outcome.Imported(result.channels, result.vodSkipped)
+                }
+            }
+        } catch (e: SourceException) {
+            Outcome.Error(e.message.orEmpty())
+        } catch (e: IOException) {
+            Outcome.Error(context.getString(R.string.status_public_failed))
+        }
+    }
+
     /** "Atualizar lista" da fonte atual. */
     suspend fun refresh(onStatus: (String) -> Unit): Outcome = tracked("atualizar") { refreshSource(onStatus) }
 
@@ -170,7 +207,7 @@ class SourceImporter(private val context: Context, private val container: AppCon
             }
             // O arquivo não é lido de novo (o pendrive pode não estar ligado): escolher outra vez.
             is AccountRepository.Source.M3uFile -> Outcome.Error(context.getString(R.string.status_file_refresh))
-            null -> Outcome.Error(context.getString(R.string.status_no_source))
+            AccountRepository.Source.PublicFree, null -> loadPublicFree(onStatus)
         }
 
     private suspend fun syncXtream(account: XtreamAccount, onStatus: (String) -> Unit): Outcome {
@@ -314,5 +351,17 @@ class SourceImporter(private val context: Context, private val container: AppCon
     private companion object {
         const val TAG = "DashImport"
         const val SAMPLE_MS = 250L
+
+        /** Streams públicos livres mantidos como categoria extra e fallback caso a Pluto TV falhe. */
+        val PUBLIC_FALLBACK_ENTRIES = """
+            #EXTINF:-1 tvg-chno="901" group-title="Streams Públicos",Big Buck Bunny HD
+            https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+            #EXTINF:-1 tvg-chno="902" group-title="Streams Públicos",Apple Bipbop 16x9
+            https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8
+            #EXTINF:-1 tvg-chno="903" group-title="Streams Públicos",Apple Bipbop 4x3
+            https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
+            #EXTINF:-1 tvg-chno="904" group-title="Streams Públicos",Tears of Steel
+            https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
+        """.trimIndent()
     }
 }

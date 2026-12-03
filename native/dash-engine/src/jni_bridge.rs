@@ -164,6 +164,17 @@ pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeResol
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeFetchPlutoM3u(
+    env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    match pluto::fetch_pluto_m3u(&global_engine().dns) {
+        Ok(m3u) => to_jstring(&env, &m3u),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // ---------- EPG & Texto ----------
 
 #[no_mangle]

@@ -91,6 +91,15 @@ object NativeEngine {
         return runSafe { nativeResolvePlutoSession(url) }
     }
 
+    /**
+     * Busca na API pública oficial da Pluto TV todos os canais gratuitos disponíveis para a
+     * região do aparelho e devolve uma lista `#EXTM3U` pronta para importação (com logos e categorias).
+     */
+    fun fetchPlutoM3u(): String? {
+        if (!isNativeLoaded) return null
+        return runSafe { nativeFetchPlutoM3u() }?.takeIf { it.isNotBlank() }
+    }
+
     // ---------- EPG & Texto ----------
 
     fun matchBrEpgId(channelName: String): String? {
@@ -209,6 +218,7 @@ object NativeEngine {
     @JvmStatic private external fun nativeConvertToM3u8(url: String): String
     @JvmStatic private external fun nativeIsPlutoUrl(url: String): Boolean
     @JvmStatic private external fun nativeResolvePlutoSession(url: String): String?
+    @JvmStatic private external fun nativeFetchPlutoM3u(): String?
     @JvmStatic private external fun nativeMatchBrEpgId(channelName: String): String?
     @JvmStatic private external fun nativeImportXmltv(xmlContent: String, windowStart: Long, windowEnd: Long): Int
     @JvmStatic private external fun nativeGetNowNext(channelId: String, nowEpoch: Long): Array<String?>?

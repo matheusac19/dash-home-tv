@@ -6,14 +6,12 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Button
 import android.widget.TextView
-import com.dashhome.tv.core.data.live.LiveRepository
 import com.dashhome.tv.core.engine.NativeEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.Buffer
 
 /**
  * Painel enxuto para conferir, configurar e testar todas as funcionalidades do motor nativo Rust
@@ -120,11 +118,13 @@ class EngineActivity : Activity() {
             "Proxy HLS local: indisponível"
         }
 
-        // 3. Conversão .ts -> .m3u8 + detecção Pluto TV
+        // 3. Conversão .ts -> .m3u8 + detecção Pluto TV + guia Pluto TV
         val m3u8 = NativeEngine.convertToM3u8("http://srv.example:8080/u/p/100.ts")
         val m3u8Ok = m3u8.endsWith("/live/u/p/100.m3u8")
         val plutoOk = NativeEngine.isPlutoUrl("https://service-stitcher.clusters.pluto.tv/v1/stitch/embed/hls/channel/abc/master.m3u8")
-        lines += "Stream/Pluto: " + if (m3u8Ok && plutoOk) "OK (.ts→.m3u8 + Pluto detect)" else "FALHA"
+        val plutoM3u = NativeEngine.fetchPlutoM3u()
+        val plutoChannels = plutoM3u?.lines()?.count { it.startsWith("#EXTINF:") } ?: 0
+        lines += "Pluto TV / M3U8: " + if (m3u8Ok && plutoOk) "OK (.ts→.m3u8 | Pluto: $plutoChannels canais)" else "FALHA"
 
         // 4. EPG BR + XMLTV streaming
         val epgGlobo = NativeEngine.matchBrEpgId("Globo SP FHD")
@@ -164,43 +164,28 @@ class EngineActivity : Activity() {
     }
 
     /**
-     * Carrega apenas streams abertos/públicos de teste (os mesmos usados pelo CI do projeto)
-     * para permitir abrir a Home e testar player + DNS + Proxy HLS sem cadastrar lista IPTV.
+     * Carrega a grade pública oficial (Pluto TV via motor Rust + streams públicos livres) e abre a Home.
      */
     private fun loadPublicDemoStreams() {
         openDemoBtn.isEnabled = false
         outputText.setText(R.string.engine_loading_demo)
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val src = Buffer().writeUtf8(PUBLIC_DEMO_M3U)
-                container.live.syncM3uFile(src)
+            val outcome = container.importer.importPublicFree { msg ->
+                runOnUiThread { outputText.text = msg }
             }
-            if (result is LiveRepository.M3uSyncResult.Done) {
-                container.accounts.saveM3uFile(getString(R.string.engine_demo_source_name))
-                container.accounts.lastSyncAtMillis = System.currentTimeMillis()
-                startActivity(
-                    Intent(this@EngineActivity, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-                )
-                finish()
-            } else {
-                outputText.setText(R.string.engine_demo_failed)
-                openDemoBtn.isEnabled = true
+            when (outcome) {
+                is SourceImporter.Outcome.Imported, SourceImporter.Outcome.NotModified -> {
+                    startActivity(
+                        Intent(this@EngineActivity, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                    )
+                    finish()
+                }
+                is SourceImporter.Outcome.Error -> {
+                    outputText.text = outcome.message.ifBlank { getString(R.string.engine_demo_failed) }
+                    openDemoBtn.isEnabled = true
+                }
             }
         }
-    }
-
-    private companion object {
-        val PUBLIC_DEMO_M3U = """
-            #EXTM3U
-            #EXTINF:-1 tvg-chno="1" group-title="Streams Públicos",Big Buck Bunny HD
-            https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
-            #EXTINF:-1 tvg-chno="2" group-title="Streams Públicos",Apple Bipbop 16x9
-            https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8
-            #EXTINF:-1 tvg-chno="3" group-title="Streams Públicos",Apple Bipbop 4x3
-            https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
-            #EXTINF:-1 tvg-chno="4" group-title="Streams Públicos",Tears of Steel
-            https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8
-        """.trimIndent()
     }
 }
