@@ -531,8 +531,15 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val from = rows.indexOfFirst { it.hasFocus() }
         if (from < 0) return false
         val to = rows.getOrNull(if (down) from + 1 else from - 1) ?: return true // já na ponta
-        if ((to.adapter?.itemCount ?: 0) == 0) return true // fileira vazia: fica onde está
-        to.requestFocus()
+        val items = to.adapter?.itemCount ?: 0
+        val moved = items > 0 && to.requestFocus() // fileira vazia: fica onde está
+        if (BuildConfig.DIAGNOSTICS) {
+            Log.i(
+                TAG,
+                "fileira tecla=${if (down) "down" else "up"} de=${rowName(rows[from])} para=${rowName(to)} " +
+                    "itens=$items pedido=$moved foco_agora=${rowName(currentFocus)}",
+            )
+        }
         return true
     }
 
@@ -623,7 +630,11 @@ class MainActivity : Activity(), PlayerManager.Listener {
         overlay.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             val from = rowName(oldFocus)
             val to = rowName(newFocus)
-            if (from != to) Log.i(TAG, "foco de=$from para=$to")
+            if (from != to) {
+                // Indo para as ações sem ser pelo ↑: registra quem pediu (pilha de chamadas).
+                val origin = if (to == "acoes" && from != "nenhum") Throwable("origem do foco") else null
+                Log.i(TAG, "foco de=$from para=$to", origin)
+            }
         }
         val stats = findViewById<TextView>(R.id.memory_stats)
         stats.visibility = View.VISIBLE

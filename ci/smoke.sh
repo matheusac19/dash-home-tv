@@ -226,14 +226,18 @@ sleep 3
 adb exec-out screencap -p > "$OUT/tela-favorito.png" 2>/dev/null || true
 favorite_line=$(adb logcat -d | grep -o "favorito canal=.*" | tail -1)
 # Como o OK chegou ao app (só nas builds de medição): repetição, "segurar", painel e foco.
-confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*\|foco de=.*" | tail -8)
+confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*\|foco de=.*\|fileira tecla=.*" | tail -8)
+# Pilha de chamadas de quem levou o foco para as ações (o app registra só nesse caso).
+focus_stack=$(adb logcat -d | grep -A 14 "foco de=categorias para=acoes\|foco de=canais para=acoes" | grep -o "at .*" | head -14)
 if echo "$favorite_line" | grep -q "agora=true"; then
   favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
 else
   favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log).
 Foco depois de ↓: $focus_after_down
 Foco e teclas OK no app:
-${confirm_keys:-(nenhuma)}"
+${confirm_keys:-(nenhuma)}
+Quem levou o foco às ações:
+${focus_stack:-(sem registro)}"
   ui_status=1
 fi
 if [ "$ui_status" -ne 0 ]; then
