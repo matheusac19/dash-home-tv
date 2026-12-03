@@ -12,7 +12,9 @@ class EngineTest {
     @Test
     fun dnsFallsBackToSystemWhenNativeNotLoadedOrDisabled() {
         val fake = InetAddress.getByName("127.0.0.1")
-        val fallback = Dns { listOf(fake) }
+        val fallback = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = listOf(fake)
+        }
         val dns = EngineDns(fallback = fallback, enabled = true)
         assertEquals(listOf(fake), dns.lookup("example.com"))
 
