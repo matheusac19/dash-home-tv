@@ -217,6 +217,11 @@ fi
 ui_status=0
 mark() { adb shell log -t DashSmoke "marco: $1" > /dev/null 2>&1 || true; }
 mark "antes da tecla baixo"
+# O emulador está em modo toque: o 1º ↓ só tira o app desse modo (o Android consome a tecla e o
+# app devolve o foco às categorias). O 2º desce para os canais; se não houvesse modo toque, ele
+# pararia nos canais do mesmo jeito (já é a última fileira).
+adb shell input keyevent KEYCODE_DPAD_DOWN
+sleep 1
 adb shell input keyevent KEYCODE_DPAD_DOWN
 sleep 1
 focus_after_down="?"
@@ -233,19 +238,13 @@ favorite_line=$(grep -o "favorito canal=.*" "$OUT/logcat-favorito.txt" | tail -1
 # Ordem dos eventos (só nas builds de medição): marcos do smoke, teclas ↑/↓/OK, trocas de foco.
 confirm_keys=$(grep "marco: \|tecla_\|foco de=\|fileira tecla=" "$OUT/logcat-favorito.txt" |
   sed -E 's/^[0-9-]+ ([0-9:.]+) .*(marco: |tecla_|foco de=|fileira tecla=)/\1 \2/' | tail -16)
-# Pilha de chamadas de quem levou o foco para as ações (o app registra só nesse caso), sem as
-# linhas repetidas de ViewGroup.requestFocus.
-focus_stack=$(grep -A 60 "foco de=categorias para=acoes\|foco de=canais para=acoes" "$OUT/logcat-favorito.txt" |
-  grep -o "at .*" | grep -v "ViewGroup.requestFocus\|ViewGroup.onRequestFocusInDescendants" | head -30)
 if echo "$favorite_line" | grep -q "agora=true"; then
   favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
 else
   favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log).
 Foco depois de ↓: $focus_after_down
 Ordem dos eventos (hora, evento):
-${confirm_keys:-(nenhuma)}
-Quem levou o foco às ações:
-${focus_stack:-(sem registro)}"
+${confirm_keys:-(nenhuma)}"
   ui_status=1
 fi
 if [ "$ui_status" -ne 0 ]; then

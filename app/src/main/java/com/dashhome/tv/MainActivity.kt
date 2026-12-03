@@ -115,6 +115,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             row.setItemSpacing(spacing)
             row.alignSelectedToStart()
         }
+        keepRowFocusWhenLeavingTouchMode()
         categoryRow.onSelected { position -> categoryItems.getOrNull(position)?.let(::onCategorySelected) }
         channelRow.onSelected(::maybeLoadMore)
         setUpActions()
@@ -547,6 +548,21 @@ class MainActivity : Activity(), PlayerManager.Listener {
         return true
     }
 
+    /**
+     * Em modo toque (celular, emulador), quem guarda o foco é a fileira inteira, não um cartão. A
+     * 1ª tecla do controle tira o app desse modo, e o Android consome a tecla e põe o foco na
+     * 1ª View da tela (a fileira de ações). Aqui o foco volta para a fileira que já o tinha.
+     */
+    private fun keepRowFocusWhenLeavingTouchMode() {
+        // O aviso chega antes de o Android mover o foco: a fileira com foco ainda é a certa.
+        overlay.viewTreeObserver.addOnTouchModeChangeListener { inTouchMode ->
+            if (inTouchMode) return@addOnTouchModeChangeListener
+            val row = listOf(actionRow, categoryRow, channelRow).firstOrNull { it.hasFocus() }
+                ?: return@addOnTouchModeChangeListener
+            overlay.post { if (overlay.visibility == View.VISIBLE) row.requestFocus() }
+        }
+    }
+
     /** Nome da fileira que contém [view] (para log de diagnóstico). */
     private fun rowName(view: View?): String {
         var v: View? = view
@@ -639,11 +655,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         overlay.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             val from = rowName(oldFocus)
             val to = rowName(newFocus)
-            if (from != to) {
-                // Indo para as ações sem ser pelo ↑: registra quem pediu (pilha de chamadas).
-                val origin = if (to == "acoes" && from != "nenhum") Throwable("origem do foco") else null
-                Log.i(TAG, "foco de=$from para=$to", origin)
-            }
+            if (from != to) Log.i(TAG, "foco de=$from para=$to")
         }
         val stats = findViewById<TextView>(R.id.memory_stats)
         stats.visibility = View.VISIBLE
