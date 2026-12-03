@@ -24,6 +24,7 @@ class EngineActivity : Activity() {
 
     private lateinit var statusText: TextView
     private lateinit var toggleDnsBtn: Button
+    private lateinit var toggleDohBtn: Button
     private lateinit var toggleProxyBtn: Button
     private lateinit var runTestsBtn: Button
     private lateinit var openDemoBtn: Button
@@ -35,12 +36,14 @@ class EngineActivity : Activity() {
 
         statusText = findViewById(R.id.engine_status)
         toggleDnsBtn = findViewById(R.id.engine_toggle_dns)
+        toggleDohBtn = findViewById(R.id.engine_toggle_doh)
         toggleProxyBtn = findViewById(R.id.engine_toggle_proxy)
         runTestsBtn = findViewById(R.id.engine_run_tests)
         openDemoBtn = findViewById(R.id.engine_open_demo)
         outputText = findViewById(R.id.engine_output)
 
         toggleDnsBtn.setOnClickListener { toggleDns() }
+        toggleDohBtn.setOnClickListener { toggleDoh() }
         toggleProxyBtn.setOnClickListener { toggleProxy() }
         runTestsBtn.setOnClickListener { runDiagnostics() }
         openDemoBtn.setOnClickListener { loadPublicDemoStreams() }
@@ -61,6 +64,8 @@ class EngineActivity : Activity() {
         val proxyForced = container.forceHlsProxy
 
         toggleDnsBtn.setText(if (dnsOn) R.string.engine_dns_on else R.string.engine_dns_off)
+        toggleDohBtn.setText(if (container.dnsOverHttps) R.string.engine_doh_on else R.string.engine_doh_off)
+        toggleDohBtn.isEnabled = dnsOn
         toggleProxyBtn.setText(if (proxyForced) R.string.action_proxy_on else R.string.action_proxy_auto)
 
         statusText.text = getString(
@@ -73,6 +78,11 @@ class EngineActivity : Activity() {
 
     private fun toggleDns() {
         container.dnsEnabled = !container.dnsEnabled
+        refreshHeader()
+    }
+
+    private fun toggleDoh() {
+        container.dnsOverHttps = !container.dnsOverHttps
         refreshHeader()
     }
 

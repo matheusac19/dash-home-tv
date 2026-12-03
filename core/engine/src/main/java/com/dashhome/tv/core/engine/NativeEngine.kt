@@ -49,6 +49,12 @@ object NativeEngine {
         runSafe { nativeClearDnsCache() }
     }
 
+    /** DNS criptografado (DoH, por HTTPS) em vez de UDP, nos servidores Cloudflare/Google. */
+    fun setDnsOverHttps(enabled: Boolean) {
+        if (!isNativeLoaded) return
+        runSafe { nativeSetDnsOverHttps(enabled) }
+    }
+
     // ---------- Proxy HLS local resiliente ----------
 
     fun startProxy(): Int {
@@ -211,6 +217,7 @@ object NativeEngine {
     @JvmStatic private external fun nativeResolveDns(host: String): Array<String>?
     @JvmStatic private external fun nativeSetDnsServers(serversCsv: String)
     @JvmStatic private external fun nativeClearDnsCache()
+    @JvmStatic private external fun nativeSetDnsOverHttps(enabled: Boolean)
     @JvmStatic private external fun nativeStartProxy(): Int
     @JvmStatic private external fun nativeStopProxy()
     @JvmStatic private external fun nativeWrapProxyUrl(url: String): String?

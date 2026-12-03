@@ -27,8 +27,17 @@ class AppContainer(app: Application) {
 
     /** DNS nativo em Rust (1.1.1.1 / 8.8.8.8 / 9.9.9.9 + cache TTL) com fallback ao sistema. */
     val engineDns: EngineDns by lazy {
+        NativeEngine.setDnsOverHttps(enginePrefs.getBoolean(KEY_DNS_DOH, false))
         EngineDns(enabled = enginePrefs.getBoolean(KEY_DNS_ENABLED, true))
     }
+
+    /** DNS criptografado (DoH) no lugar do UDP. Desligado por padrão. */
+    var dnsOverHttps: Boolean
+        get() = enginePrefs.getBoolean(KEY_DNS_DOH, false)
+        set(value) {
+            enginePrefs.edit().putBoolean(KEY_DNS_DOH, value).apply()
+            NativeEngine.setDnsOverHttps(value)
+        }
 
     var dnsEnabled: Boolean
         get() = engineDns.enabled
@@ -106,6 +115,7 @@ class AppContainer(app: Application) {
         const val ENGINE_PREFS = "dash_engine_prefs"
         const val KEY_FORCE_HLS_PROXY = "force_hls_proxy"
         const val KEY_DNS_ENABLED = "dns_enabled"
+        const val KEY_DNS_DOH = "dns_doh"
     }
 }
 

@@ -70,6 +70,8 @@
     <string name="engine_proxy_mode_on">Sempre ativo</string>
     <string name="engine_dns_on">DNS Rust: Ligado</string>
     <string name="engine_dns_off">DNS Rust: Desligado</string>
+    <string name="engine_doh_on">DNS criptografado: Ligado</string>
+    <string name="engine_doh_off">DNS criptografado: Desligado</string>
     <string name="engine_run_tests">Testar funcionalidades Rust agora</string>
     <string name="engine_open_demo">Recarregar canais públicos (Pluto TV)</string>
     <string name="engine_hint">Use os botões acima para testar DNS, Proxy HLS, Pluto TV, EPG BR, cache zlib e desofuscador JS no motor Rust.</string>
