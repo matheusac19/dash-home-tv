@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Cartão de canal: foco = borda branca e fundo um tom mais claro (sem sombra: custa GPU). -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <corners android:radius="8dp" />
-            <solid android:color="#4DFFFFFF" />
-            <stroke android:width="3dp" android:color="@android:color/white" />
+            <corners android:radius="12dp" />
+            <solid android:color="@color/dash_surface_focus" />
+            <stroke android:width="2dp" android:color="@color/dash_text" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="8dp" />
-            <solid android:color="#26FFFFFF" />
+            <corners android:radius="12dp" />
+            <solid android:color="@color/dash_surface" />
+            <stroke android:width="2dp" android:color="@android:color/transparent" />
         </shape>
     </item>
 </selector>

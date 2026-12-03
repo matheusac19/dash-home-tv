@@ -4,13 +4,16 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import com.dashhome.tv.core.data.account.AccountRepository
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -34,6 +37,13 @@ class LoginActivity : Activity() {
     private lateinit var epgLink: EditText
     private lateinit var saveEpg: Button
     private lateinit var erase: Button
+    private lateinit var refresh: Button
+    private lateinit var activeSource: TextView
+    private lateinit var activeDetail: TextView
+    private lateinit var guideStatus: TextView
+
+    /** Menu de seções → conteúdo de cada uma. */
+    private lateinit var sections: List<Pair<View, View>>
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +62,26 @@ class LoginActivity : Activity() {
         saveEpg = findViewById(R.id.login_save_epg)
         erase = findViewById(R.id.login_erase)
         epgLink.setText(container.accounts.epgOverride.orEmpty())
+        refresh = findViewById(R.id.login_refresh)
+        activeSource = findViewById(R.id.login_active_source)
+        activeDetail = findViewById(R.id.login_active_detail)
+        guideStatus = findViewById(R.id.guide_status)
+        findViewById<TextView>(R.id.about_version).text = getString(R.string.settings_version, BuildConfig.VERSION_NAME)
+        sections = listOf(
+            findViewById<View>(R.id.nav_source) to findViewById<View>(R.id.section_source),
+            findViewById<View>(R.id.nav_guide) to findViewById<View>(R.id.section_guide),
+            findViewById<View>(R.id.nav_engine) to findViewById<View>(R.id.section_engine),
+            findViewById<View>(R.id.nav_about) to findViewById<View>(R.id.section_about),
+        )
+        for ((nav, section) in sections) {
+            // TV: focar o item do menu já mostra a seção; OK (ou →) entra nela.
+            nav.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) showSection(section) }
+            nav.setOnClickListener {
+                showSection(section)
+                section.requestFocus(View.FOCUS_DOWN)
+            }
+        }
+        refresh.setOnClickListener { refreshNow() }
 
         submit.setOnClickListener { login() }
         pickFile.setOnClickListener { chooseFile() }
@@ -67,7 +97,9 @@ class LoginActivity : Activity() {
                 false
             }
         }
-        server.requestFocus()
+        showSection(sections.first().second)
+        sections.first().first.requestFocus()
+        scope.launch { showActiveSource() }
     }
 
     override fun onDestroy() {
@@ -134,6 +166,58 @@ class LoginActivity : Activity() {
         }
     }
 
+    private fun showSection(section: View) {
+        for ((nav, content) in sections) {
+            val open = content === section
+            content.visibility = if (open) View.VISIBLE else View.GONE
+            nav.isActivated = open
+        }
+        if (section.id == R.id.section_guide) {
+            val programs = container.epg.programs
+            guideStatus.text = if (programs > 0) {
+                getString(R.string.settings_epg_status, programs)
+            } else {
+                getString(R.string.settings_epg_empty)
+            }
+        }
+    }
+
+    /** Cartão "Ativa: …": qual fonte, quantos canais e quando atualizou (nunca link nem usuário). */
+    private suspend fun showActiveSource() {
+        activeSource.text = when (val source = container.accounts.source()) {
+            AccountRepository.Source.PublicFree -> getString(R.string.source_public)
+            is AccountRepository.Source.M3u -> getString(R.string.source_m3u)
+            is AccountRepository.Source.M3uFile -> getString(R.string.source_file, source.name)
+            is AccountRepository.Source.Xtream ->
+                getString(R.string.source_xtream, Uri.parse(source.account.serverUrl).host.orEmpty())
+            null -> getString(R.string.source_none)
+        }
+        val count = container.live.channelCount()
+        val syncedAt = container.accounts.lastSyncAtMillis
+        activeDetail.text = if (syncedAt > 0) {
+            val date = java.util.Date(syncedAt)
+            val stamp = DateFormat.getMediumDateFormat(this).format(date) + " " +
+                DateFormat.getTimeFormat(this).format(date)
+            getString(R.string.source_detail, count, stamp)
+        } else {
+            getString(R.string.source_detail_count, count)
+        }
+        refresh.isEnabled = container.accounts.source() != null
+    }
+
+    /** "Atualizar agora": baixa a lista ativa de novo e volta para a Home. */
+    private fun refreshNow() {
+        if (!submit.isEnabled) return
+        setBusy(true)
+        scope.launch {
+            val outcome = container.importer.refresh { message -> runOnUiThread { status.text = message } }
+            when (outcome) {
+                is SourceImporter.Outcome.Imported, SourceImporter.Outcome.NotModified -> openHome()
+                is SourceImporter.Outcome.Error -> fail(outcome.message)
+            }
+        }
+    }
+
     /** Link de guia próprio (vazio = usa o guia que a lista indica). */
     private fun saveEpgLink() {
         val link = epgLink.text.toString().trim()
@@ -193,6 +277,7 @@ class LoginActivity : Activity() {
         epgLink.isEnabled = !busy
         saveEpg.isEnabled = !busy
         erase.isEnabled = !busy
+        refresh.isEnabled = !busy && container.accounts.source() != null
         server.isEnabled = !busy
         user.isEnabled = !busy
         password.isEnabled = !busy

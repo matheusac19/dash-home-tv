@@ -10,21 +10,282 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Nome do canal ao trocar (some sozinho). -->
-    <TextView
-        android:id="@+id/channel_banner"
-        android:layout_width="wrap_content"
+    <!-- Topo sobre o vídeo: canal no ar (só com o painel aberto) e relógio. -->
+    <LinearLayout
+        android:id="@+id/top_bar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_margin="24dp"
-        android:background="#B3000000"
-        android:paddingStart="16dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp"
-        android:textColor="@android:color/white"
-        android:textSize="22sp"
-        android:visibility="gone" />
+        android:layout_gravity="top"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="20dp"
+        android:layout_marginEnd="36dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/now_playing"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/dash_pill"
+            android:drawableStart="@drawable/dash_live_dot"
+            android:drawablePadding="8dp"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxWidth="560dp"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/dash_text_2"
+            android:textSize="13sp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextClock
+            android:id="@+id/clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:background="@drawable/dash_pill"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="10dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="5dp"
+            android:textColor="@color/dash_text"
+            android:textSize="17sp" />
+    </LinearLayout>
+
+    <!-- Banner da troca de canal (painel fechado): logo, Agora / A seguir e vizinhos ↑/↓. -->
+    <LinearLayout
+        android:id="@+id/channel_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="36dp"
+        android:layout_marginEnd="36dp"
+        android:layout_marginBottom="28dp"
+        android:background="@drawable/dash_banner_background"
+        android:orientation="horizontal"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:layout_width="104dp"
+            android:layout_height="match_parent"
+            android:minHeight="72dp"
+            android:background="@drawable/dash_logo_box">
+
+            <TextView
+                android:id="@+id/banner_initials"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"
+                android:textColor="#B8C2CF"
+                android:textSize="18sp" />
+
+            <ImageView
+                android:id="@+id/banner_logo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="18dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:baselineAligned="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/banner_number"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/dash_accent"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/banner_name"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/dash_text"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/banner_category"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/dash_tag"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxWidth="200dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:paddingStart="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="3dp"
+                    android:textColor="@color/dash_text_2"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/banner_now_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Dash.BannerLabel"
+                    android:text="@string/epg_label_now" />
+
+                <TextView
+                    android:id="@+id/banner_now_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:textColor="@color/dash_text"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/banner_now_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/dash_text_3"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/banner_progress_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Space
+                    android:layout_width="64dp"
+                    android:layout_height="1dp" />
+
+                <ProgressBar
+                    android:id="@+id/banner_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="0dp"
+                    android:layout_height="4dp"
+                    android:layout_weight="1"
+                    android:importantForAccessibility="no"
+                    android:max="1000"
+                    android:progressDrawable="@drawable/dash_progress" />
+
+                <TextView
+                    android:id="@+id/banner_remaining"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/dash_text_3"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/banner_next_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Dash.BannerLabel"
+                    android:text="@string/epg_label_next" />
+
+                <TextView
+                    android:id="@+id/banner_next_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/dash_text_chip"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/banner_next_time"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/dash_text_3"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="16dp"
+            android:background="@color/dash_line_soft" />
+
+        <LinearLayout
+            android:layout_width="150dp"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingStart="14dp">
+
+            <TextView
+                android:id="@+id/banner_up"
+                style="@style/Dash.BannerNeighbor"
+                android:drawableStart="@drawable/ic_arrow_up" />
+
+            <TextView
+                android:id="@+id/banner_down"
+                style="@style/Dash.BannerNeighbor"
+                android:layout_marginTop="6dp"
+                android:drawableStart="@drawable/ic_arrow_down" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/banner_open_hint"
+                android:textColor="#8E9AAB"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
 
     <!-- Mensagens (sincronização, erros). -->
     <TextView
@@ -75,12 +336,12 @@
         android:layout_gravity="bottom"
         android:background="@drawable/overlay_gradient"
         android:orientation="vertical"
-        android:paddingStart="36dp"
-        android:paddingTop="48dp"
-        android:paddingEnd="36dp"
-        android:paddingBottom="16dp">
+        android:paddingStart="24dp"
+        android:paddingTop="72dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="14dp">
 
-        <!-- Ações (Atualizar lista, Trocar de lista): ↑ a partir das categorias. -->
+        <!-- Ações (Atualizar lista, Proxy, Configurações): ↑ a partir das categorias. -->
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/action_row"
             style="@style/Dash.Row"
@@ -95,10 +356,25 @@
             style="@style/Dash.Row"
             android:layout_height="@dimen/dash_row_compact_height" />
 
-        <TextView
-            android:id="@+id/channel_row_title"
-            style="@style/Dash.RowTitle"
-            android:text="@string/row_channels" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="true"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/channel_row_title"
+                style="@style/Dash.RowTitle"
+                android:text="@string/row_channels" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:text="@string/row_channels_hint"
+                android:textColor="#8E9AAB"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/channel_row"

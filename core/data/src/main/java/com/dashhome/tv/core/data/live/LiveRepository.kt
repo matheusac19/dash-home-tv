@@ -257,6 +257,8 @@ class LiveRepository(
 
     suspend fun hasChannels(): Boolean = dao.channelCount() > 0
 
+    suspend fun channelCount(): Int = dao.channelCount()
+
     /** Próximo canal da mesma categoria; no fim, volta ao primeiro. */
     suspend fun next(current: ChannelEntity): ChannelEntity? =
         dao.nextInCategory(current.categoryId, current.position)

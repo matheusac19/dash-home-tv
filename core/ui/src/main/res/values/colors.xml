@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta do Dash Home (proposta visual da Fase 3, aprovada em 2026-12-03). -->
+<resources>
+    <color name="dash_bg">#0B0E13</color>
+    <color name="dash_panel">#10141A</color>
+    <color name="dash_surface">#141920</color>
+    <color name="dash_surface_focus">#1E2631</color>
+    <color name="dash_chip">#161B23</color>
+    <color name="dash_box">#232B37</color>
+    <color name="dash_line">#2E3746</color>
+    <color name="dash_line_soft">#2A323F</color>
+    <color name="dash_text">#F2F4F7</color>
+    <color name="dash_text_2">#C3CBD6</color>
+    <color name="dash_text_3">#9AA4B2</color>
+    <color name="dash_text_chip">#DCE2EA</color>
+    <color name="dash_accent">#7CB2FF</color>
+    <color name="dash_star">#FFD36E</color>
+    <color name="dash_live">#FF6B5B</color>
+    <color name="dash_ok">#6FE3B4</color>
+    <color name="dash_danger_bg">#1A1214</color>
+    <color name="dash_danger_line">#4A2A2E</color>
+    <color name="dash_danger_text">#FFC2BA</color>
+</resources>

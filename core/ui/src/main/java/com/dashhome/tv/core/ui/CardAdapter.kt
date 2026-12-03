@@ -4,7 +4,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.annotation.DrawableRes
 import androidx.recyclerview.widget.RecyclerView
 
 data class CardItem(
@@ -15,23 +17,31 @@ data class CardItem(
     val logoUrl: String? = null,
     /** ID do canal no guia de programação, se houver. */
     val epgId: String? = null,
+    /** Texto curto à direita do nome (ex.: "12 ★"). */
+    val badge: String? = null,
+    /** Ícone à esquerda do texto (só nos chips); 0 = sem ícone. */
+    @DrawableRes val iconRes: Int = 0,
 )
 
+/** O que o guia diz do canal agora: texto da linha de baixo e quanto do programa já passou (0..1). */
+data class CardDetail(val text: String, val progress: Float? = null)
+
 /**
- * Adapter de cards simples para fileiras D-Pad.
+ * Adapter de cards para fileiras D-Pad: cartões de canal (logo, nome, programa no ar) ou chips
+ * (ações e categorias, com [activatedId] destacando a categoria aberta).
  * IDs estáveis para o RecyclerView reaproveitar views e preservar o foco.
  * A lista cresce por [append] (paginação) e um cartão muda por [update] (ex.: virou favorito).
  */
 class CardAdapter(
     items: List<CardItem>,
-    /** true = card baixo, só com título (ex.: categorias). */
+    /** true = chip baixo, só com título (ex.: categorias). */
     private val compact: Boolean = false,
     /** Carregador de logos; null = cartões só com texto. */
     private val logos: LogoLoader? = null,
     /** Segurar OK (ou toque longo). Devolve true se tratou. */
     private val onLongClick: ((CardItem) -> Boolean)? = null,
-    /** Texto extra calculado na hora de desenhar (ex.: programa no ar); null = só o subtítulo. */
-    private val detail: ((CardItem) -> String?)? = null,
+    /** Programa no ar, calculado na hora de desenhar; null = só o subtítulo. */
+    private val detail: ((CardItem) -> CardDetail?)? = null,
     private val onClick: (CardItem) -> Unit,
 ) : RecyclerView.Adapter<CardAdapter.Holder>() {
 
@@ -42,6 +52,17 @@ class CardAdapter(
     }
 
     val size: Int get() = items.size
+
+    /** Cartão em destaque (ex.: a categoria cuja fileira está aberta). */
+    var activatedId: Long? = null
+        set(value) {
+            if (field == value) return
+            val old = field?.let(::indexOf) ?: -1
+            field = value
+            if (old >= 0) notifyItemChanged(old, PAYLOAD_STATE)
+            val new = value?.let(::indexOf) ?: -1
+            if (new >= 0) notifyItemChanged(new, PAYLOAD_STATE)
+        }
 
     fun itemAt(position: Int): CardItem? = items.getOrNull(position)
 
@@ -54,7 +75,7 @@ class CardAdapter(
         notifyItemRangeInserted(start, more.size)
     }
 
-    /** Redesenha todos os cartões (ex.: o guia mudou). Mesmos IDs: o foco não se perde. */
+    /** Redesenha a linha do guia de todos os cartões. Mesmos IDs: o foco não se perde. */
     fun refreshDetails() {
         if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size, PAYLOAD_DETAIL)
     }
@@ -78,30 +99,41 @@ class CardAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        // Só o texto do guia mudou: não recarrega a logo (evita piscar).
-        if (payloads.isNotEmpty() && payloads.all { it === PAYLOAD_DETAIL }) {
-            bindSubtitle(holder, items[position])
+        // Só o guia ou o destaque mudou: não recarrega a logo (evita piscar).
+        if (payloads.isNotEmpty() && payloads.all { it === PAYLOAD_DETAIL || it === PAYLOAD_STATE }) {
+            val item = items[position]
+            if (payloads.any { it === PAYLOAD_DETAIL }) bindDetail(holder, item)
+            holder.itemView.isActivated = item.id == activatedId
         } else {
             onBindViewHolder(holder, position)
         }
     }
 
-    private fun bindSubtitle(holder: Holder, item: CardItem) {
-        val extra = detail?.invoke(item)
-        holder.subtitle?.text = when {
-            extra.isNullOrEmpty() -> item.subtitle
-            item.subtitle.isEmpty() -> extra
-            else -> "${item.subtitle} · $extra"
+    private fun bindDetail(holder: Holder, item: CardItem) {
+        val subtitle = holder.subtitle ?: return
+        val info = detail?.invoke(item)
+        subtitle.text = info?.text?.takeIf { it.isNotEmpty() } ?: item.subtitle
+        val progress = info?.progress
+        holder.progress?.apply {
+            visibility = if (progress == null) View.INVISIBLE else View.VISIBLE
+            if (progress != null) this.progress = (progress.coerceIn(0f, 1f) * max).toInt()
         }
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         holder.title.text = item.title
-        bindSubtitle(holder, item)
+        holder.badge?.let { badge ->
+            badge.text = item.badge.orEmpty()
+            badge.visibility = if (item.badge.isNullOrEmpty()) View.GONE else View.VISIBLE
+        }
+        if (compact) holder.title.setCompoundDrawablesRelativeWithIntrinsicBounds(item.iconRes, 0, 0, 0)
+        holder.itemView.isActivated = item.id == activatedId
+        bindDetail(holder, item)
         holder.itemView.setOnClickListener { onClick(item) }
         holder.itemView.setOnLongClickListener(onLongClick?.let { handler -> View.OnLongClickListener { handler(item) } })
         holder.itemView.isLongClickable = onLongClick != null
+        holder.initials?.text = initialsOf(item.title)
         val logo = holder.logo ?: return
         holder.showLogo(false)
         val loader = logos
@@ -120,21 +152,35 @@ class CardAdapter(
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.dash_card_title)
         val subtitle: TextView? = view.findViewById(R.id.dash_card_subtitle)
+        val badge: TextView? = view.findViewById(R.id.dash_card_badge)
+        val progress: ProgressBar? = view.findViewById(R.id.dash_card_progress)
         val logo: ImageView? = view.findViewById(R.id.dash_card_logo)
+        val initials: TextView? = view.findViewById(R.id.dash_card_initials)
 
-        /** Com logo, o nome fica numa linha só embaixo dela. */
+        /** Sem logo (lista sem tvg-logo ou falhou), a caixa mostra as iniciais do canal. */
         fun showLogo(shown: Boolean) {
             logo?.visibility = if (shown) View.VISIBLE else View.GONE
-            title.maxLines = if (shown) 1 else 2
+            initials?.visibility = if (shown) View.GONE else View.VISIBLE
         }
+    }
+
+    companion object {
+        /** "Canal Notícias 24h" → "CN2": até 3 iniciais de palavras com letra ou número. */
+        fun initialsOf(title: String): String =
+            title.split(' ', '-', '_', '|', '.')
+                .mapNotNull { word -> word.firstOrNull { it.isLetterOrDigit() } }
+                .take(3)
+                .joinToString("")
+                .uppercase()
     }
 }
 
 private val PAYLOAD_DETAIL = Any()
+private val PAYLOAD_STATE = Any()
 
 /** Foco leve: só escala (sem sombra/elevação, que custam GPU em hardware fraco). */
 private object FocusScale : View.OnFocusChangeListener {
-    private const val SCALE = 1.08f
+    private const val SCALE = 1.06f
     private const val DURATION_MS = 120L
 
     override fun onFocusChange(v: View, hasFocus: Boolean) {

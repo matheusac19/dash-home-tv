@@ -5,14 +5,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.SpannableStringBuilder
-import android.text.Spanned
 import android.text.format.DateFormat
-import android.text.style.RelativeSizeSpan
 import android.util.Log
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.View
+import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.HorizontalGridView
@@ -28,6 +27,7 @@ import com.dashhome.tv.core.player.LiveSource
 import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.UrlRedactor
 import com.dashhome.tv.core.ui.CardAdapter
+import com.dashhome.tv.core.ui.CardDetail
 import com.dashhome.tv.core.ui.CardItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,7 +61,12 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private lateinit var categoryRow: HorizontalGridView
     private lateinit var channelRow: HorizontalGridView
     private lateinit var channelRowTitle: TextView
-    private lateinit var banner: TextView
+    private lateinit var banner: View
+    private lateinit var topBar: View
+    private lateinit var nowPlaying: TextView
+    private lateinit var bannerViews: BannerViews
+    private var categoryAdapter: CardAdapter? = null
+    private var bannerJob: Job? = null
     private lateinit var statusMessage: TextView
     private var memoryProbe: MemoryProbe? = null
     private var crashReport: TextView? = null
@@ -96,7 +101,10 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private var importing = false
 
     private val loadPendingRow = Runnable { pendingRow?.let(::showRow) }
-    private val hideBanner = Runnable { banner.visibility = View.GONE }
+    private val hideBanner = Runnable {
+        banner.visibility = View.GONE
+        updateChrome()
+    }
     private val hideStatus = Runnable { statusMessage.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,6 +121,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
         channelRow = findViewById(R.id.channel_row)
         channelRowTitle = findViewById(R.id.channel_row_title)
         banner = findViewById(R.id.channel_banner)
+        topBar = findViewById(R.id.top_bar)
+        nowPlaying = findViewById(R.id.now_playing)
+        bannerViews = BannerViews(banner)
         statusMessage = findViewById(R.id.status_message)
 
         val spacing = resources.getDimensionPixelSize(com.dashhome.tv.core.ui.R.dimen.dash_card_spacing)
@@ -145,7 +156,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val proxyLabel = getString(
             if (container.forceHlsProxy) R.string.action_proxy_on else R.string.action_proxy_auto,
         )
-        actionAdapter?.update(CardItem(ID_PROXY, proxyLabel, ""))
+        actionAdapter?.update(proxyCard(proxyLabel))
+        updateChrome()
         handler.removeCallbacks(epgTick)
         handler.post(epgTick)
         when {
@@ -274,9 +286,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
             if (container.forceHlsProxy) R.string.action_proxy_on else R.string.action_proxy_auto,
         )
         val cards = listOf(
-            CardItem(ID_REFRESH, getString(R.string.action_refresh), ""),
-            CardItem(ID_PROXY, proxyLabel, ""),
-            CardItem(ID_SETTINGS, getString(R.string.action_settings), ""),
+            CardItem(ID_REFRESH, getString(R.string.action_refresh), "", iconRes = R.drawable.ic_refresh),
+            proxyCard(proxyLabel),
+            CardItem(ID_SETTINGS, getString(R.string.action_settings), "", iconRes = R.drawable.ic_settings),
         )
         val adapter = CardAdapter(cards, compact = true) { card ->
             when (card.id) {
@@ -289,11 +301,13 @@ class MainActivity : Activity(), PlayerManager.Listener {
         actionRow.adapter = adapter
     }
 
+    private fun proxyCard(label: String) = CardItem(ID_PROXY, label, "", iconRes = R.drawable.ic_proxy)
+
     private fun toggleHlsProxy() {
         val enabled = !container.forceHlsProxy
         container.forceHlsProxy = enabled
         val label = getString(if (enabled) R.string.action_proxy_on else R.string.action_proxy_auto)
-        actionAdapter?.update(CardItem(ID_PROXY, label, ""))
+        actionAdapter?.update(proxyCard(label))
         showStatus(
             getString(if (enabled) R.string.status_proxy_on else R.string.status_proxy_auto),
             autoHide = true,
@@ -322,7 +336,8 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 is RowKey.Category -> CardItem(index.toLong(), key.entity.name, "")
             }
         }
-        categoryRow.adapter = CardAdapter(cards, compact = true) { channelRow.requestFocus() }
+        categoryAdapter = CardAdapter(cards, compact = true) { channelRow.requestFocus() }
+        categoryRow.adapter = categoryAdapter
 
         if (categories.isEmpty()) {
             shownRow = null
@@ -367,6 +382,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
     private fun showRow(key: RowKey) {
         if (shownRow?.sameAs(key) == true) return
         shownRow = key
+        markShownCategory(key)
         channelRowTitle.text = when (key) {
             RowKey.Favorites -> getString(R.string.category_favorites)
             RowKey.Recents -> getString(R.string.category_recents)
@@ -434,11 +450,11 @@ class MainActivity : Activity(), PlayerManager.Listener {
     }
 
     private fun toCardItem(card: ChannelCard): CardItem {
-        val subtitle = listOfNotNull(
-            card.number?.let { getString(R.string.channel_number, it) },
+        val badge = listOfNotNull(
+            card.number?.toString(),
             if (card.favorite) getString(R.string.favorite_mark) else null,
-        ).joinToString(" · ")
-        return CardItem(card.streamId, card.name, subtitle, card.iconUrl, card.epgChannelId)
+        ).joinToString(" ")
+        return CardItem(card.streamId, card.name, "", card.iconUrl, card.epgChannelId, badge = badge)
     }
 
     private fun onChannelClicked(card: CardItem) {
@@ -674,6 +690,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 }
                 overlayVisible -> {
                     overlay.visibility = View.GONE
+                    updateChrome()
                     return true
                 }
             }
@@ -686,6 +703,9 @@ class MainActivity : Activity(), PlayerManager.Listener {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 -> {
                     overlay.visibility = View.VISIBLE
+                    handler.removeCallbacks(hideBanner)
+                    banner.visibility = View.GONE
+                    updateChrome()
                     channelAdapter?.refreshDetails()
                     if (channelRow.adapter != null) channelRow.requestFocus() else categoryRow.requestFocus()
                     return true
@@ -698,8 +718,18 @@ class MainActivity : Activity(), PlayerManager.Listener {
     // ---------- Guia (EPG) ----------
 
     /** Programa no ar para o cartão (consulta rápida ao guia em memória do motor). */
-    private fun epgNow(card: CardItem): String? =
-        card.epgId?.let { NativeEngine.getNowNext(it)?.nowTitle }
+    private fun epgNow(card: CardItem): CardDetail? {
+        val guide = card.epgId?.let { NativeEngine.getNowNext(it) } ?: return null
+        val title = guide.nowTitle ?: return null
+        return CardDetail(title, progressOf(guide.nowStartEpoch, guide.nowStopEpoch))
+    }
+
+    /** Quanto do programa já passou (0..1); null se o guia não tem início e fim. */
+    private fun progressOf(start: Long?, stop: Long?): Float? {
+        if (start == null || stop == null || stop <= start) return null
+        val now = System.currentTimeMillis() / 1000L
+        return ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)
+    }
 
     /** Atualiza o guia se a fonte mudou ou se passou o prazo; [force] = lista nova. */
     private fun refreshEpg(force: Boolean = false) {
@@ -708,7 +738,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
             if (container.epg.refreshIfStale(force)) {
                 channelAdapter?.refreshDetails()
                 val channel = currentChannel
-                if (channel != null && banner.visibility == View.VISIBLE) showBanner(channel)
+                if (channel != null && banner.visibility == View.VISIBLE) showBanner(channel, restartTimer = false)
             }
         }
     }
@@ -727,32 +757,123 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
     // ---------- Mensagens ----------
 
-    private fun showBanner(channel: ChannelEntity) {
-        val head = channel.number?.let { "$it · ${channel.name}" } ?: channel.name
-        val guide = channel.epgChannelId?.let { NativeEngine.getNowNext(it) }
-        banner.text = if (guide == null) {
-            head
+    /**
+     * Banner da troca de canal (só com o painel fechado; aberto, o painel já mostra o canal):
+     * logo, número, nome, ★, categoria, Agora / A seguir com horários e os vizinhos ↑/↓.
+     */
+    private fun showBanner(channel: ChannelEntity, restartTimer: Boolean = true) {
+        updateChrome()
+        if (overlay.visibility == View.VISIBLE) return
+        val v = bannerViews
+        v.number.text = channel.number?.toString().orEmpty()
+        v.number.visibility = if (channel.number == null) View.GONE else View.VISIBLE
+        v.name.text = channel.name
+        val category = categoryItems.firstNotNullOfOrNull { key ->
+            (key as? RowKey.Category)?.entity?.takeIf { it.id == channel.categoryId }?.name
+        }
+        v.category.text = category?.substringAfter("Pluto TV · ").orEmpty()
+        v.category.visibility = if (category.isNullOrEmpty()) View.GONE else View.VISIBLE
+        v.initials.text = CardAdapter.initialsOf(channel.name)
+        v.showLogo(false)
+        val logos = container.logos
+        if (channel.iconUrl != null) {
+            logos.load(channel.iconUrl, v.logo) { shown -> v.showLogo(shown) }
         } else {
-            val text = SpannableStringBuilder(head)
-            val guideStart = text.length
-            guide.nowTitle?.let { title ->
-                text.append('\n').append(
-                    guide.nowStopEpoch?.let { getString(R.string.epg_now_until, title, clock(it)) }
-                        ?: getString(R.string.epg_now, title),
-                )
-            }
-            guide.nextTitle?.let { title ->
-                text.append('\n').append(
-                    guide.nextStartEpoch?.let { getString(R.string.epg_next_at, clock(it), title) }
-                        ?: getString(R.string.epg_next, title),
-                )
-            }
-            text.setSpan(RelativeSizeSpan(0.72f), guideStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text
+            logos.cancel(v.logo)
+            v.logo.setImageDrawable(null)
+        }
+        bindBannerGuide(channel)
+        v.up.text = ""
+        v.down.text = ""
+        bannerJob?.cancel()
+        bannerJob = scope.launch {
+            val favorite = live.isFavorite(channel.streamId)
+            if (favorite) v.name.text = getString(R.string.banner_name_favorite, channel.name)
+            val up = if (zapFavorites) live.nextFavorite(channel) else live.next(channel)
+            val down = if (zapFavorites) live.previousFavorite(channel) else live.previous(channel)
+            v.up.text = up?.takeIf { it.streamId != channel.streamId }?.let(::neighborLabel).orEmpty()
+            v.down.text = down?.takeIf { it.streamId != channel.streamId }?.let(::neighborLabel).orEmpty()
         }
         banner.visibility = View.VISIBLE
-        handler.removeCallbacks(hideBanner)
-        handler.postDelayed(hideBanner, BANNER_MS)
+        updateChrome()
+        if (restartTimer) {
+            handler.removeCallbacks(hideBanner)
+            handler.postDelayed(hideBanner, BANNER_MS)
+        }
+    }
+
+    private fun neighborLabel(channel: ChannelEntity): String =
+        channel.number?.let { "$it · ${channel.name}" } ?: channel.name
+
+    private fun bindBannerGuide(channel: ChannelEntity) {
+        val v = bannerViews
+        val guide = channel.epgChannelId?.let { NativeEngine.getNowNext(it) }
+        val nowTitle = guide?.nowTitle
+        v.nowRow.visibility = View.VISIBLE
+        v.nowTitle.text = nowTitle ?: getString(R.string.epg_no_guide)
+        val start = guide?.nowStartEpoch
+        val stop = guide?.nowStopEpoch
+        v.nowTime.text = if (nowTitle != null && start != null && stop != null) {
+            getString(R.string.epg_time_range, clock(start), clock(stop))
+        } else {
+            ""
+        }
+        val progress = if (nowTitle != null) progressOf(start, stop) else null
+        v.progressRow.visibility = if (progress == null) View.GONE else View.VISIBLE
+        if (progress != null && stop != null) {
+            v.progress.progress = (progress * v.progress.max).toInt()
+            val minutes = ((stop - System.currentTimeMillis() / 1000L) / 60L).coerceAtLeast(0L)
+            v.remaining.text = getString(R.string.epg_remaining, minutes.toInt())
+        }
+        val nextTitle = guide?.nextTitle
+        v.nextRow.visibility = if (nextTitle == null) View.GONE else View.VISIBLE
+        v.nextTitle.text = nextTitle.orEmpty()
+        v.nextTime.text = guide?.nextStartEpoch?.let(::clock).orEmpty()
+    }
+
+    /** Topo: canal no ar só com o painel aberto; relógio com o painel ou o banner. */
+    private fun updateChrome() {
+        val panel = overlay.visibility == View.VISIBLE
+        val bannerShown = banner.visibility == View.VISIBLE
+        nowPlaying.visibility = if (panel && currentChannel != null) View.VISIBLE else View.GONE
+        currentChannel?.let { nowPlaying.text = getString(R.string.live_now, neighborLabel(it)) }
+        topBar.visibility = if (panel || bannerShown) View.VISIBLE else View.GONE
+    }
+
+    /** Destaca no chip de categorias a fileira que está aberta. */
+    private fun markShownCategory(key: RowKey) {
+        val index = categoryItems.indexOfFirst { it.sameAs(key) }
+        categoryAdapter?.activatedId = when {
+            index < 0 -> null
+            key == RowKey.Favorites -> ID_FAVORITES
+            key == RowKey.Recents -> ID_RECENTS
+            else -> index.toLong()
+        }
+    }
+
+    /** Views do banner (achadas uma vez). */
+    private class BannerViews(root: View) {
+        val logo: ImageView = root.findViewById(R.id.banner_logo)
+        val initials: TextView = root.findViewById(R.id.banner_initials)
+        val number: TextView = root.findViewById(R.id.banner_number)
+        val name: TextView = root.findViewById(R.id.banner_name)
+        val category: TextView = root.findViewById(R.id.banner_category)
+        val nowRow: View = root.findViewById(R.id.banner_now_row)
+        val nowTitle: TextView = root.findViewById(R.id.banner_now_title)
+        val nowTime: TextView = root.findViewById(R.id.banner_now_time)
+        val progressRow: View = root.findViewById(R.id.banner_progress_row)
+        val progress: ProgressBar = root.findViewById(R.id.banner_progress)
+        val remaining: TextView = root.findViewById(R.id.banner_remaining)
+        val nextRow: View = root.findViewById(R.id.banner_next_row)
+        val nextTitle: TextView = root.findViewById(R.id.banner_next_title)
+        val nextTime: TextView = root.findViewById(R.id.banner_next_time)
+        val up: TextView = root.findViewById(R.id.banner_up)
+        val down: TextView = root.findViewById(R.id.banner_down)
+
+        fun showLogo(shown: Boolean) {
+            logo.visibility = if (shown) View.VISIBLE else View.GONE
+            initials.visibility = if (shown) View.GONE else View.VISIBLE
+        }
     }
 
     private fun showStatus(text: String, autoHide: Boolean) {
@@ -885,7 +1006,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val ID_RECENTS = -4L
         const val ID_PROXY = -5L
         const val CATEGORY_DEBOUNCE_MS = 200L
-        const val BANNER_MS = 3_000L
+        const val BANNER_MS = 4_000L
         const val EPG_TICK_MS = 60_000L
         const val STATUS_MS = 4_000L
 

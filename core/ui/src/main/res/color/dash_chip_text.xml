@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texto (e ícone) dos chips: escuro sobre o fundo claro do foco ou o acento da categoria ativa. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/dash_bg" android:state_focused="true" />
+    <item android:color="@color/dash_bg" android:state_activated="true" />
+    <item android:color="@color/dash_text_chip" />
+</selector>

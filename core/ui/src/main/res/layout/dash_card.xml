@@ -1,38 +1,87 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cartão de canal: logo (quando a lista tem e ela carrega), nome e número/★. -->
+<!-- Cartão de canal: caixa da logo (ou iniciais), nome + número/★, programa no ar e progresso. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="@dimen/dash_card_width"
     android:layout_height="@dimen/dash_card_height"
     android:background="@drawable/dash_card_background"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="@dimen/dash_card_padding">
 
-    <ImageView
-        android:id="@+id/dash_card_logo"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/dash_logo_height"
-        android:layout_marginBottom="4dp"
-        android:importantForAccessibility="no"
-        android:scaleType="fitCenter"
-        android:visibility="gone" />
+        android:layout_height="@dimen/dash_logo_box_height"
+        android:background="@drawable/dash_logo_box">
 
-    <TextView
-        android:id="@+id/dash_card_title"
+        <TextView
+            android:id="@+id/dash_card_initials"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:fontFamily="sans-serif-medium"
+            android:importantForAccessibility="no"
+            android:letterSpacing="0.06"
+            android:maxLines="1"
+            android:textColor="#B8C2CF"
+            android:textSize="15sp" />
+
+        <ImageView
+            android:id="@+id/dash_card_logo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:textColor="@android:color/white"
-        android:textSize="18sp" />
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:baselineAligned="true"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/dash_card_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="@color/dash_text"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/dash_card_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:textColor="@color/dash_text_3"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/dash_card_subtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#B3FFFFFF"
-        android:textSize="13sp" />
+        android:textColor="@color/dash_text_2"
+        android:textSize="12sp" />
+
+    <ProgressBar
+        android:id="@+id/dash_card_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginTop="6dp"
+        android:importantForAccessibility="no"
+        android:max="1000"
+        android:progressDrawable="@drawable/dash_progress"
+        android:visibility="invisible" />
 </LinearLayout>

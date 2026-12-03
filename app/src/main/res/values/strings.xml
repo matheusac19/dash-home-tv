@@ -4,7 +4,7 @@
 
     <!-- Configurações e Fontes -->
     <string name="settings_title">Configurações</string>
-    <string name="login_subtitle">Envie sua lista M3U, conta Xtream, arquivo local ou ajuste o motor Rust</string>
+    <string name="login_subtitle">De onde vêm os canais da Home. Só uma fonte fica ativa por vez.</string>
     <string name="login_server_hint">Link da lista M3U ou servidor Xtream</string>
     <string name="login_user_hint">Usuário (só Xtream)</string>
     <string name="login_password_hint">Senha (só Xtream)</string>
@@ -25,6 +25,25 @@
     <string name="login_inactive">A conta não está ativa (%1$s).</string>
     <string name="login_sync_failed">Conta OK, mas a lista falhou: %1$s</string>
     <string name="settings_epg_title">Guia de programação</string>
+    <string name="settings_nav_source">Fonte de canais</string>
+    <string name="settings_nav_engine">Motor Rust</string>
+    <string name="settings_nav_about">Sobre</string>
+    <string name="settings_list_title">Lista M3U ou servidor Xtream</string>
+    <string name="settings_refresh_now">Atualizar agora</string>
+    <string name="settings_erase_hint">Remove link, usuário e senha deste aparelho e volta aos canais públicos.</string>
+    <string name="settings_epg_text">Sem link próprio, o app usa o guia que a lista indica, o do servidor Xtream ou a grade da Pluto TV.</string>
+    <string name="settings_epg_status">Guia carregado: %1$d programas</string>
+    <string name="settings_epg_empty">Nenhum guia carregado ainda.</string>
+    <string name="settings_engine_text">DNS próprio (com opção criptografada), Proxy HLS local e testes do motor nativo.</string>
+    <string name="settings_privacy">Senhas e links ficam cifrados no aparelho e nunca aparecem em log.</string>
+    <string name="settings_version">Dash Home TV %1$s</string>
+    <string name="source_public">Ativa: canais públicos (Pluto TV)</string>
+    <string name="source_m3u">Ativa: lista M3U (link)</string>
+    <string name="source_file">Ativa: lista de arquivo (%1$s)</string>
+    <string name="source_xtream">Ativa: conta Xtream (%1$s)</string>
+    <string name="source_none">Nenhuma fonte ativa</string>
+    <string name="source_detail">%1$d canais · atualizada em %2$s</string>
+    <string name="source_detail_count">%1$d canais</string>
     <string name="settings_epg_hint">Link do guia XMLTV (opcional, .xml ou .xml.gz)</string>
     <string name="settings_epg_save">Salvar link do guia</string>
     <string name="settings_epg_saved">Link do guia salvo. O guia é baixado ao voltar para a Home.</string>
@@ -38,6 +57,15 @@
     <!-- Home -->
     <string name="row_categories">Categorias</string>
     <string name="row_channels">Canais</string>
+    <string name="row_channels_hint">segure OK para favoritar</string>
+    <string name="live_now">AO VIVO · %1$s</string>
+    <string name="banner_name_favorite">%1$s ★</string>
+    <string name="banner_open_hint">OK abre o painel</string>
+    <string name="epg_label_now">Agora</string>
+    <string name="epg_label_next">A seguir</string>
+    <string name="epg_time_range">%1$s – %2$s</string>
+    <string name="epg_remaining">faltam %1$d min</string>
+    <string name="epg_no_guide">Sem guia para este canal</string>
     <string name="action_refresh">Atualizar lista</string>
     <string name="action_refresh_hint">Baixar os canais de novo</string>
     <string name="action_proxy_auto">Proxy HLS: Auto</string>
@@ -49,12 +77,7 @@
     <string name="status_public_failed">Não foi possível carregar os canais públicos.</string>
     <string name="action_logout">Trocar de lista</string>
     <string name="action_logout_hint">Apaga a conta ou a lista deste aparelho</string>
-    <string name="channel_number">Canal %1$d</string>
     <string name="favorite_mark">★</string>
-    <string name="epg_now">Agora: %1$s</string>
-    <string name="epg_now_until">Agora: %1$s · até %2$s</string>
-    <string name="epg_next">A seguir: %1$s</string>
-    <string name="epg_next_at">A seguir (%1$s): %2$s</string>
     <string name="category_favorites">★ Favoritos</string>
     <string name="category_recents">Recentes</string>
     <string name="favorite_added">%1$s: adicionado aos favoritos</string>
