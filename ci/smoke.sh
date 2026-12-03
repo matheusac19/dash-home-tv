@@ -33,18 +33,28 @@ fi
 
 status=0
 
-# 1) Sem conta: o app deve ir para a tela de login sem cair.
+# 1) Sem conta: o app abre a Home e carrega os canais públicos (Pluto TV + streams de reserva).
+#    Depende da rede da Pluto: se ela falhar, os streams de reserva ainda entram (só avisa).
 adb logcat -c
-adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start-login.txt" 2>&1
-sleep 15
-adb logcat -d > "$OUT/logcat-login.txt" 2>&1
-login_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-login.txt" | head -45)
+adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start-publico.txt" 2>&1
+public_stats=""
+for _ in $(seq 60); do
+  public_stats=$(adb logcat -d | grep -o "import_stats rotulo=publico.*" | tail -1)
+  [ -n "$public_stats" ] && break
+  sleep 1
+done
+sleep 5
+adb logcat -d > "$OUT/logcat-publico.txt" 2>&1
+public_crash=$(grep -A 30 "FATAL EXCEPTION" "$OUT/logcat-publico.txt" | head -45)
 focus=$(adb shell dumpsys window | grep -m 1 "mCurrentFocus" | tr -d '\r')
-if [ -n "$login_crash" ]; then
-  annotate error "Smoke: login (crash)" "$login_crash"
+if [ -n "$public_crash" ]; then
+  annotate error "Smoke: abertura sem conta (crash)" "$public_crash"
   status=1
+elif [ -z "$public_stats" ]; then
+  annotate warning "Smoke: abertura sem conta" "Os canais públicos não terminaram de carregar em 60 s. $focus"
 else
-  annotate notice "Smoke: login" "Sem conta: abriu sem crash. $focus"
+  annotate notice "Smoke: abertura sem conta" "Canais públicos carregados: $public_stats
+$focus"
 fi
 adb shell am force-stop "$PKG"
 
