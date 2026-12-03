@@ -192,7 +192,7 @@ PID=$(adb shell pidof "$PKG" | tr -d '\r')
 
 # Home: as três fileiras precisam estar dentro da tela e com cartões (lido da hierarquia de
 # telas, sem depender de foto): erro se falhar. Depois, segurar OK num canal marca favorito (o
-# app registra "favorito canal=... agora=true"): por enquanto só avisa, até uma rodada verde.
+# app registra "favorito canal=... agora=true"): erro se falhar.
 ui_dump() { # $1 = arquivo local; tenta 2 vezes (o dump falha às vezes com vídeo tocando)
   for _ in 1 2; do
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 &&
@@ -248,7 +248,8 @@ ${confirm_keys:-(nenhuma)}"
   ui_status=1
 fi
 if [ "$ui_status" -ne 0 ]; then
-  annotate warning "Smoke: favorito" "$favorite_check"
+  annotate error "Smoke: favorito" "$favorite_check"
+  status=1
 fi
 
 # Experimento do pico: a mesma importação com o app já aberto e uma só de leitura (sem gravar

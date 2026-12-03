@@ -46,10 +46,9 @@ O carregador fica em `core:ui/LogoLoader`, sem biblioteca nova.
 - `LogoLoaderTest`: redução da imagem, tamanho final e teto da lista de falhas.
 
 **Smoke (emulador)**
-- **Fileiras:** pela hierarquia de telas (`ci/ui_check.py`), as três precisam estar dentro da tela e com cartões.
-- **Favorito:** segurar OK num canal precisa registrar `favorito canal=... agora=true`.
-- **Logo:** a do canal de teste é baixada uma única vez.
-- **Por enquanto são avisos, não erros:** viram erro depois de uma rodada verde, para separar defeito do app de limitação das ferramentas do emulador.
+- **Fileiras (erro):** pela hierarquia de telas (`ci/ui_check.py`), as três precisam estar dentro da tela e com cartões. Fileira de canais cortada pela tela baixa do emulador é só aviso.
+- **Favorito (erro):** ↓ até os canais e segurar OK precisa registrar `favorito canal=... agora=true`.
+- **Logo (aviso):** a do canal de teste é baixada uma única vez.
 
 **No Stick**
 - Importar a lista grande (agora com logos) e rolar uma categoria inteira.
