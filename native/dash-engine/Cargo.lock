@@ -60,6 +60,7 @@ name = "dash-engine"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "getrandom",
  "jni",
  "rustls",
  "rustls-pki-types",

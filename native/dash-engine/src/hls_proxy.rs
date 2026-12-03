@@ -2,6 +2,9 @@
 //!
 //! Melhorias em relação ao Python original:
 //! - Escuta em `127.0.0.1:0` (porta livre escolhida pelo SO, sem varredura 5000..9999).
+//! - Token aleatório por sessão (`?t=`): outros apps do aparelho não usam o proxy para baixar
+//!   endereços arbitrários (recusado com 403 antes de qualquer acesso à rede).
+//! - Linhas do pedido com teto de tamanho e cabeçalhos do player filtrados.
 //! - Sem vazamento de URL/headers em logs.
 //! - Memória estritamente limitada para TV Box de 1 GB: no máximo `MAX_CACHED_STREAMS` chaves
 //!   × `MAX_CHUNKS_PER_STREAM` chunks de 8 KB (~1 MB teto) e limite de `MAX_CONCURRENT_CONNS`.
@@ -9,15 +12,19 @@
 //! - Retry automático com rotação de `User-Agent` e fallback para os últimos fragmentos em cache.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::dns::DnsResolver;
 use crate::http_client::get_streaming;
+use crate::secure::{
+    constant_time_eq, is_safe_header_value, is_valid_header_name, random_token, read_line_limited,
+    MAX_LINE_BYTES,
+};
 use crate::stream_utils::{
     parse_pipe_headers, percent_decode, percent_encode, rewrite_m3u8_playlist, ParsedUrl,
 };
@@ -29,6 +36,7 @@ const MAX_CACHED_STREAMS: usize = 8;
 const MAX_CHUNKS_PER_STREAM: usize = 16;
 const CHUNK_SIZE: usize = 8192;
 const MAX_PLAYLIST_BYTES: usize = 2 * 1024 * 1024;
+const MAX_REQUEST_HEADERS: usize = 64;
 
 #[derive(Default)]
 struct ProxyState {
@@ -42,9 +50,7 @@ struct ProxyState {
 
 impl ProxyState {
     fn push_chunk(&self, key: &str, chunk: Vec<u8>) {
-        let Ok(mut map) = self.segment_cache.write() else {
-            return;
-        };
+        let mut map = self.segment_cache.write().unwrap_or_else(PoisonError::into_inner);
         if !map.contains_key(key) && map.len() >= MAX_CACHED_STREAMS {
             if let Some(evict) = map.keys().next().cloned() {
                 map.remove(&evict);
@@ -58,7 +64,7 @@ impl ProxyState {
     }
 
     fn tail_chunks(&self, key: &str, count: usize) -> Option<Vec<Vec<u8>>> {
-        let map = self.segment_cache.read().ok()?;
+        let map = self.segment_cache.read().unwrap_or_else(PoisonError::into_inner);
         let deque = map.get(key)?;
         if deque.is_empty() {
             return None;
@@ -68,17 +74,15 @@ impl ProxyState {
     }
 
     fn clear_cache(&self) {
-        if let Ok(mut map) = self.segment_cache.write() {
-            map.clear();
-        }
-        if let Ok(mut map) = self.rotated_ua.write() {
-            map.clear();
-        }
+        self.segment_cache.write().unwrap_or_else(PoisonError::into_inner).clear();
+        self.rotated_ua.write().unwrap_or_else(PoisonError::into_inner).clear();
     }
 }
 
 pub struct HlsProxyServer {
     addr: SocketAddr,
+    /// Token da sessão: só quem recebeu a URL do app (o player) consegue usar o proxy.
+    token: String,
     running: Arc<AtomicBool>,
     state: Arc<ProxyState>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -93,10 +97,12 @@ impl HlsProxyServer {
 
         let running = Arc::new(AtomicBool::new(true));
         let state = Arc::new(ProxyState::default());
+        let token = random_token();
 
         let r_flag = Arc::clone(&running);
         let s_ref = Arc::clone(&state);
-        let proxy_host = format!("127.0.0.1:{}", addr.port());
+        let prefix = proxy_prefix(addr.port(), &token);
+        let token_c = token.clone();
 
         let handle = thread::Builder::new()
             .name("dash-hls-proxy".to_string())
@@ -117,19 +123,25 @@ impl HlsProxyServer {
                     }
                     let st = Arc::clone(&s_ref);
                     let dns_c = Arc::clone(&dns);
-                    let host_c = proxy_host.clone();
-                    let _ = thread::Builder::new()
+                    let prefix_c = prefix.clone();
+                    let token_cc = token_c.clone();
+                    let spawned = thread::Builder::new()
                         .name("dash-hls-conn".to_string())
                         .stack_size(256 * 1024)
                         .spawn(move || {
-                            handle_client(stream, &host_c, &st, &dns_c);
-                            st.active_conns.fetch_sub(1, Ordering::AcqRel);
+                            // Libera a vaga mesmo se a conexão terminar em panic.
+                            let _slot = ConnSlot(&st.active_conns);
+                            handle_client(stream, &token_cc, &prefix_c, &st, &dns_c);
                         });
+                    if spawned.is_err() {
+                        s_ref.active_conns.fetch_sub(1, Ordering::AcqRel);
+                    }
                 }
             })?;
 
         Ok(Self {
             addr,
+            token,
             running,
             state,
             thread: Mutex::new(Some(handle)),
@@ -140,17 +152,14 @@ impl HlsProxyServer {
         self.addr.port()
     }
 
+    /// Começo das URLs do proxy, até o `url=` (com o token da sessão).
     pub fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}/?url=", self.addr.port())
+        proxy_prefix(self.addr.port(), &self.token)
     }
 
     /// Monta a URL local do proxy para `target_url` (com cabeçalhos `|...` se existirem).
     pub fn wrap_url(&self, target_url: &str) -> String {
-        format!(
-            "http://127.0.0.1:{}/?url={}",
-            self.addr.port(),
-            percent_encode(target_url)
-        )
+        format!("{}{}", self.base_url(), percent_encode(target_url))
     }
 
     /// Libera o ring-buffer de segmentos (chamado em `onTrimMemory`).
@@ -163,10 +172,9 @@ impl HlsProxyServer {
             // Acorda `listener.incoming()` com uma conexão loopback rápida.
             let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
         }
-        if let Ok(mut guard) = self.thread.lock() {
-            if let Some(h) = guard.take() {
-                let _ = h.join();
-            }
+        let handle = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(h) = handle {
+            let _ = h.join();
         }
         self.state.clear_cache();
     }
@@ -178,9 +186,23 @@ impl Drop for HlsProxyServer {
     }
 }
 
+/// Devolve a vaga de conexão ao sair (inclusive em panic).
+struct ConnSlot<'a>(&'a AtomicUsize);
+
+impl Drop for ConnSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn proxy_prefix(port: u16, token: &str) -> String {
+    format!("http://127.0.0.1:{port}/?t={token}&url=")
+}
+
 fn handle_client(
     mut conn: TcpStream,
-    proxy_host: &str,
+    token: &str,
+    proxy_prefix: &str,
     state: &ProxyState,
     dns: &DnsResolver,
 ) {
@@ -190,10 +212,9 @@ fn handle_client(
     let mut req_headers = Vec::new();
     let request_path = {
         let mut reader = BufReader::new(&mut conn);
-        let mut first_line = String::new();
-        if reader.read_line(&mut first_line).unwrap_or(0) == 0 {
+        let Ok(Some(first_line)) = read_line_limited(&mut reader, MAX_LINE_BYTES) else {
             return;
-        }
+        };
         let mut parts = first_line.split_whitespace();
         let _method = parts.next();
         let Some(path) = parts.next() else {
@@ -201,20 +222,32 @@ fn handle_client(
         };
         let path_owned = path.to_string();
 
-        let mut line = String::new();
-        for _ in 0..64 {
-            line.clear();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        // Token conferido antes de ler o resto e antes de qualquer acesso à rede.
+        let token_ok = extract_query_param(&path_owned, "t")
+            .is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+        if !token_ok {
+            drop(reader);
+            let _ = write_error(conn, 403, "Forbidden");
+            return;
+        }
+
+        for _ in 0..MAX_REQUEST_HEADERS {
+            let Ok(Some(line)) = read_line_limited(&mut reader, MAX_LINE_BYTES) else {
                 break;
-            }
+            };
             let trimmed = line.trim_end_matches(['\r', '\n']);
             if trimmed.is_empty() {
                 break;
             }
             if let Some((k, v)) = trimmed.split_once(':') {
                 let key = k.trim();
-                if !key.eq_ignore_ascii_case("host") && !key.eq_ignore_ascii_case("connection") {
-                    req_headers.push((key.to_string(), v.trim().to_string()));
+                let value = v.trim();
+                if !key.eq_ignore_ascii_case("host")
+                    && !key.eq_ignore_ascii_case("connection")
+                    && is_valid_header_name(key)
+                    && is_safe_header_value(value)
+                {
+                    req_headers.push((key.to_string(), value.to_string()));
                 }
             }
         }
@@ -289,7 +322,7 @@ fn handle_client(
                     let rewritten = rewrite_m3u8_playlist(
                         &playlist,
                         &final_url,
-                        proxy_host,
+                        proxy_prefix,
                         &extra_pipe,
                     );
                     let body = rewritten.as_bytes();
@@ -434,6 +467,7 @@ fn write_error(mut conn: TcpStream, code: u16, msg: &str) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufRead;
 
     #[test]
     fn proxy_state_ring_buffer_is_bounded() {
@@ -446,6 +480,46 @@ mod tests {
         assert_eq!(tail[4][0], (MAX_CHUNKS_PER_STREAM + 4) as u8);
         state.clear_cache();
         assert!(state.tail_chunks("http://ex.com/a.ts", 5).is_none());
+    }
+
+    /// Pedido cru ao proxy; devolve a linha de status.
+    fn raw_status(port: u16, path: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out.lines().next().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn rejects_requests_without_the_session_token() {
+        let dns = Arc::new(DnsResolver::default());
+        let proxy = HlsProxyServer::start(dns).unwrap();
+        let port = proxy.port();
+        let target = percent_encode("http://127.0.0.1:9/qualquer.m3u8");
+        // Outro app do aparelho, sem o token: recusado antes de qualquer acesso à rede.
+        assert!(raw_status(port, &format!("/?url={target}")).contains("403"));
+        assert!(raw_status(port, &format!("/?t=errado&url={target}")).contains("403"));
+        let wrong_len = "0".repeat(proxy.token.len());
+        assert!(raw_status(port, &format!("/?t={wrong_len}&url={target}")).contains("403"));
+        // A URL montada pelo app traz o token certo.
+        assert!(proxy.wrap_url("http://x/a.m3u8").contains(&format!("?t={}&url=", proxy.token)));
+        proxy.stop();
+    }
+
+    #[test]
+    fn endless_request_line_is_cut() {
+        let dns = Arc::new(DnsResolver::default());
+        let proxy = HlsProxyServer::start(dns).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // 64 KB sem quebra de linha: o proxy fecha a conexão em vez de acumular.
+        let _ = s.write_all(&vec![b'A'; 64 * 1024]);
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        assert!(out.is_empty());
+        proxy.stop();
     }
 
     #[test]

@@ -41,3 +41,28 @@ Conversão otimizada das funcionalidades técnicas do repositório `skyrisk/braz
   ```
 - **Android JNI (CI `.github/workflows/build.yml`):**
   Compilado automaticamente com o toolchain LLVM do Android NDK (API 24, `opt-level = "z"`, LTO, `strip`) via `ci/build_rust_android.sh` para `arm64-v8a`, `armeabi-v7a` e `x86_64`.
+
+## 4. Segurança
+
+O que o motor faz para não virar porta de entrada para outros apps nem para listas maliciosas:
+
+| Área | Proteção |
+|---|---|
+| Proxy HLS | Token aleatório de 128 bits por sessão na URL (`?t=…&url=…`), conferido em tempo constante antes de qualquer acesso à rede. Sem ele, a resposta é 403: outros apps do aparelho não usam o proxy para baixar endereços arbitrários. O token fica na query, e o `UrlRedactor` mascara a query nos logs. |
+| Proxy HLS | Linha do pedido e cada cabeçalho com teto de 8 KB, no máximo 64 cabeçalhos, e só cabeçalhos bem formados repassados. |
+| Proxy HLS | A vaga de conexão é devolvida mesmo se a conexão terminar em panic. Travas são recuperadas depois de um panic em vez de desligar o proxy. |
+| Cliente HTTP | Cabeçalho com nome inválido ou valor com CR/LF/NUL é descartado, e URL com caractere de controle é recusada: uma lista não consegue injetar cabeçalhos. Espaço no caminho vira `%20`. |
+| Cliente HTTP | `Host` só com servidor[:porta]: o `usuário:senha@` de uma URL nunca vai no cabeçalho. |
+| Cliente HTTP | Num redirecionamento para outro servidor, `Authorization`, `Cookie` e `Proxy-Authorization` não vão junto. Redirecionamento de https para http continua permitido, porque há listas que dependem disso. |
+| Cliente HTTP | Linha de status, cabeçalhos e tamanho de chunk com teto de 8 KB e no máximo 100 cabeçalhos. Cada leitura de corpo já tinha limite próprio (6 MB na lista da Pluto). |
+| DNS | ID da consulta aleatório (`getrandom`). Socket UDP conectado ao servidor, então o sistema descarta pacotes de outra origem. A resposta precisa ter QR=1 e ecoar a mesma pergunta: nome, tipo A e classe IN. |
+| DNS | Falha recente fica 30 s num cache curto: sem acesso à porta 53, o app não espera os servidores a cada pedido antes de cair no DNS do sistema. |
+| DNS | DNS criptografado (DoH, RFC 8484) opcional e **desligado por padrão**, em Cloudflare e Google pelo IP, com o certificado conferido pelo IP. O Quad9 fica de fora porque o DoH dele exige HTTP/2. |
+| Ponte JNI | Cada função roda dentro de `catch_unwind`, e o perfil de release usa `panic = "unwind"`: um panic vira falha da chamada (o Kotlin já trata como "sem resultado"), em vez de fechar o app. |
+
+Testes de segurança (`cargo test`):
+- proxy: pedido sem token, com token errado e com linha sem fim;
+- cliente HTTP: cabeçalho com quebra de linha, URL com caractere de controle, credenciais num redirecionamento para outro servidor e linha de status sem fim;
+- DNS: ID errado, pergunta trocada, pacote que não é resposta, tipo errado, pacote truncado e cache de falhas.
+
+O DoH de verdade é testado à parte, com rede: `cargo test --all-features -- --ignored doh`.

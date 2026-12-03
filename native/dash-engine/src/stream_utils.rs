@@ -104,6 +104,10 @@ pub struct ParsedUrl {
 impl ParsedUrl {
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
+        // Caractere de controle (CR, LF, NUL...) numa URL só serve para injetar cabeçalhos.
+        if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return None;
+        }
         let (scheme, rest) = trimmed.split_once("://")?;
         let scheme = scheme.to_ascii_lowercase();
         if scheme != "http" && scheme != "https" {
@@ -173,10 +177,17 @@ impl ParsedUrl {
         format!("{}://{}", self.scheme, self.authority)
     }
 
+    /// Caminho + query como vão na linha do pedido HTTP (espaço vira `%20`: listas reais têm
+    /// nomes de arquivo com espaço, e um espaço cru quebraria a linha do pedido).
     pub fn path_and_query(&self) -> String {
-        match &self.query {
+        let raw = match &self.query {
             Some(q) => format!("{}?{}", self.path, q),
             None => self.path.clone(),
+        };
+        if raw.contains(' ') {
+            raw.replace(' ', "%20")
+        } else {
+            raw
         }
     }
 }
@@ -291,10 +302,13 @@ pub fn convert_to_m3u8(url: &str) -> String {
 
 /// Reescreve playlists HLS (`.m3u8`) para rotear segmentos/sub-playlists pelo proxy local e
 /// corrigir URIs relativas em `#EXT-X-KEY` e `#EXT-X-MAP` (evitando erro em streams AES-128).
+///
+/// `proxy_prefix` é o começo da URL do proxy até o `url=` (com o token da sessão), por exemplo
+/// `http://127.0.0.1:5000/?t=<token>&url=`.
 pub fn rewrite_m3u8_playlist(
     playlist_content: &str,
     base_url: &str,
-    proxy_host: &str,
+    proxy_prefix: &str,
     extra_headers_pipe: &str,
 ) -> String {
     let clean_base = base_url.split('|').next().unwrap_or(base_url);
@@ -312,7 +326,7 @@ pub fn rewrite_m3u8_playlist(
         }
 
         if trimmed.starts_with("#EXT-X-KEY") || trimmed.starts_with("#EXT-X-MAP") {
-            out.push_str(&rewrite_tag_uri(trimmed, clean_base, proxy_host, extra_headers_pipe));
+            out.push_str(&rewrite_tag_uri(trimmed, clean_base, proxy_prefix, extra_headers_pipe));
             continue;
         }
 
@@ -333,9 +347,7 @@ pub fn rewrite_m3u8_playlist(
             } else {
                 format!("{absolute}{extra_headers_pipe}")
             };
-            out.push_str("http://");
-            out.push_str(proxy_host);
-            out.push_str("/?url=");
+            out.push_str(proxy_prefix);
             out.push_str(&percent_encode(&full));
         } else {
             out.push_str(&absolute);
@@ -348,7 +360,7 @@ pub fn rewrite_m3u8_playlist(
 fn rewrite_tag_uri(
     line: &str,
     clean_base: &str,
-    proxy_host: &str,
+    proxy_prefix: &str,
     extra_headers_pipe: &str,
 ) -> String {
     let Some(uri_pos) = line.find("URI=\"") else {
@@ -361,13 +373,10 @@ fn rewrite_tag_uri(
     let uri = &after[..end_quote];
     let absolute = resolve_relative_url(clean_base, uri);
     let rewritten = if extra_headers_pipe.is_empty() {
-        format!(
-            "http://{proxy_host}/?url={}",
-            percent_encode(&absolute)
-        )
+        format!("{proxy_prefix}{}", percent_encode(&absolute))
     } else {
         let full = format!("{absolute}{extra_headers_pipe}");
-        format!("http://{proxy_host}/?url={}", percent_encode(&full))
+        format!("{proxy_prefix}{}", percent_encode(&full))
     };
     format!(
         "{}URI=\"{}\"{}",
@@ -421,11 +430,11 @@ mod tests {
         let out = rewrite_m3u8_playlist(
             playlist,
             "https://cdn.example/live/ch1/index.m3u8",
-            "127.0.0.1:5000",
+            "http://127.0.0.1:5000/?t=abc&url=",
             "|User-Agent=Dash",
         );
-        assert!(out.contains("http://127.0.0.1:5000/?url=https%3A%2F%2Fcdn.example%2Fkeys%2Fk1.key%7CUser-Agent%3DDash"));
-        assert!(out.contains("http://127.0.0.1:5000/?url=https%3A%2F%2Fcdn.example%2Flive%2Fch1%2Fseg01.ts%7CUser-Agent%3DDash"));
+        assert!(out.contains("http://127.0.0.1:5000/?t=abc&url=https%3A%2F%2Fcdn.example%2Fkeys%2Fk1.key%7CUser-Agent%3DDash"));
+        assert!(out.contains("http://127.0.0.1:5000/?t=abc&url=https%3A%2F%2Fcdn.example%2Flive%2Fch1%2Fseg01.ts%7CUser-Agent%3DDash"));
     }
 
     #[test]

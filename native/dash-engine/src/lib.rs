@@ -16,13 +16,14 @@ pub mod hls_proxy;
 pub mod http_client;
 pub mod js_deobf;
 pub mod pluto;
+pub mod secure;
 pub mod stream_utils;
 pub mod text;
 
 #[cfg(feature = "jni")]
 pub mod jni_bridge;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cache::CompressedCache;
 use dns::DnsResolver;
@@ -49,10 +50,7 @@ impl EngineState {
 
     /// Inicia o proxy HLS local se ainda não estiver rodando e devolve a porta.
     pub fn start_proxy(&self) -> std::io::Result<u16> {
-        let mut guard = self
-            .proxy
-            .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "lock proxy"))?;
+        let mut guard = self.proxy.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(ref srv) = *guard {
             return Ok(srv.port());
         }
@@ -64,16 +62,15 @@ impl EngineState {
 
     /// Encerra o proxy HLS local e libera os buffers.
     pub fn stop_proxy(&self) {
-        if let Ok(mut guard) = self.proxy.lock() {
-            if let Some(srv) = guard.take() {
-                srv.stop();
-            }
+        let srv = self.proxy.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(srv) = srv {
+            srv.stop();
         }
     }
 
     /// Garante que o proxy esteja ativo e retorna a URL local `http://127.0.0.1:<porta>/?url=...`.
     pub fn wrap_proxy_url(&self, target_url: &str) -> Option<String> {
-        let mut guard = self.proxy.lock().ok()?;
+        let mut guard = self.proxy.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.is_none() {
             *guard = HlsProxyServer::start(Arc::clone(&self.dns)).ok();
         }
@@ -84,10 +81,9 @@ impl EngineState {
     pub fn trim_memory(&self) {
         self.cache.clear_memory();
         self.dns.clear_cache();
-        if let Ok(guard) = self.proxy.lock() {
-            if let Some(ref srv) = *guard {
-                srv.clear_cache();
-            }
+        let guard = self.proxy.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(ref srv) = *guard {
+            srv.clear_cache();
         }
     }
 }
