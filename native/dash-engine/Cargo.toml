@@ -1,0 +1,28 @@
+[package]
+name = "dash-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Motor nativo em Rust para DashHomeTV: DNS com cache TTL, proxy HLS resiliente, EPG BR, utilitários M3U8/Pluto, cache zlib e desofuscadores JS."
+
+[lib]
+name = "dash_engine"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["tls"]
+tls = ["dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
+jni = ["dep:jni"]
+
+[dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-pki-types = { version = "1.15", optional = true }
+webpki-roots = { version = "1.0", optional = true }
+jni = { version = "0.21", optional = true }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

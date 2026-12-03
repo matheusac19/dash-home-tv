@@ -41,6 +41,15 @@ jobs:
       - name: Listas de teste em dia
         run: bash ci/check_listas.sh
 
+      - name: Testes do motor Rust
+        run: cargo test --manifest-path native/dash-engine/Cargo.toml --all-features
+
+      - name: Instalar cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Compilar motor Rust (Android JNI)
+        run: bash ci/build_rust_android.sh
+
       - name: Testes unitários
         run: |
           set -o pipefail
@@ -137,6 +146,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: "8.11.1"
+
+      - name: Instalar cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Compilar motor Rust (x86_64 para emulador)
+        run: bash ci/build_rust_android.sh x86_64
 
       - name: APK de medição
         run: gradle :app:assembleMedicao

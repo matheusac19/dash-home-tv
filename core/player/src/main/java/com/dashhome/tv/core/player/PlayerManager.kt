@@ -18,6 +18,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.dashhome.tv.core.engine.NativeEngine
+import com.dashhome.tv.core.engine.StreamEnhancer
 import com.dashhome.tv.core.security.UrlRedactor
 import okhttp3.Call
 
@@ -56,10 +58,20 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
     var lastFirstFrameMs: Long? = null
         private set
 
+    /**
+     * Se true, envolve as fontes HTTP/HTTPS no Proxy HLS local em Rust já na 1ª tentativa.
+     * Por padrão (false), toca direto como antes e usa o proxy/conversão `.m3u8` apenas como
+     * fallback automático caso todas as fontes diretas falhem.
+     */
+    @Volatile
+    var forceHlsProxy: Boolean = false
+
     private var player: ExoPlayer? = null
 
     // Fontes alternativas do item atual (ex.: .ts e depois .m3u8, ou FHD e depois HD). Só em memória.
     private var sources: List<LiveSource> = emptyList()
+    private var originalSources: List<LiveSource> = emptyList()
+    private var fallbackExpanded = false
     private var sourceIndex = 0
     private var requestedAt = 0L
     private var waitingFirstFrame = false
@@ -119,6 +131,13 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
                     Log.i(TAG, "Tentando fonte alternativa ${sourceIndex + 1}/${sources.size}")
                     prepareSource(fresh = true)
                 }
+                // Todas as fontes diretas falharam: tenta recuperação via motor nativo (variante
+                // .m3u8 e/ou Proxy HLS local com retry, #EXT-X-KEY rewrite e ring-buffer).
+                !fallbackExpanded && expandNativeFallbacks() -> {
+                    sourceIndex++
+                    Log.i(TAG, "Tentando recuperação via motor nativo ${sourceIndex + 1}/${sources.size}")
+                    prepareSource(fresh = true)
+                }
                 else -> listener?.onAllSourcesFailed(error.errorCodeName)
             }
         }
@@ -167,8 +186,37 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
     /** Como [playLive], com cabeçalhos HTTP por fonte (listas M3U). */
     fun playSources(sources: List<LiveSource>) {
         require(sources.isNotEmpty()) { "Nenhuma fonte para tocar" }
-        this.sources = sources
+        this.originalSources = sources
+        this.fallbackExpanded = false
+        this.sources = if (forceHlsProxy && NativeEngine.isNativeLoaded) {
+            val proxied = sources.mapNotNull { src ->
+                StreamEnhancer.wrapWithProxy(src.url, src.headers)?.let { LiveSource(it.url, it.headers) }
+            }
+            if (proxied.isNotEmpty()) proxied + sources else sources
+        } else {
+            sources
+        }
         startFromFirstSource()
+    }
+
+    /**
+     * Anexa alternativas do motor nativo (conversão `.ts` → `.m3u8` e Proxy HLS local resiliente)
+     * apenas quando todas as fontes diretas já falharam.
+     */
+    private fun expandNativeFallbacks(): Boolean {
+        fallbackExpanded = true
+        val tried = sources.mapTo(HashSet(sources.size)) { it.url }
+        val extras = ArrayList<LiveSource>()
+        for (src in originalSources) {
+            for (candidate in StreamEnhancer.fallbackCandidates(src.url, src.headers)) {
+                if (tried.add(candidate.url)) {
+                    extras += LiveSource(candidate.url, candidate.headers)
+                }
+            }
+        }
+        if (extras.isEmpty()) return false
+        sources = sources + extras
+        return true
     }
 
     fun playLive(url: String) = playLive(listOf(url))
@@ -223,7 +271,10 @@ class PlayerManager(context: Context, private val callFactory: Call.Factory) {
         player?.release()
         player = null
         sources = emptyList()
+        originalSources = emptyList()
+        fallbackExpanded = false
         currentHeaders = emptyMap()
+        NativeEngine.stopProxy()
     }
 
     private fun logError(error: PlaybackException) {

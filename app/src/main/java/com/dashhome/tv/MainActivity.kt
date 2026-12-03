@@ -18,15 +18,19 @@ import com.dashhome.tv.core.data.account.AccountRepository
 import com.dashhome.tv.core.data.live.CategoryEntity
 import com.dashhome.tv.core.data.live.ChannelCard
 import com.dashhome.tv.core.data.live.ChannelEntity
+import com.dashhome.tv.core.engine.NativeEngine
+import com.dashhome.tv.core.engine.StreamEnhancer
 import com.dashhome.tv.core.player.LiveSource
 import com.dashhome.tv.core.player.PlayerManager
 import com.dashhome.tv.core.security.UrlRedactor
 import com.dashhome.tv.core.ui.CardAdapter
 import com.dashhome.tv.core.ui.CardItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Home: live (Xtream ou lista M3U) em tela cheia + três fileiras por cima:
@@ -199,8 +203,20 @@ class MainActivity : Activity(), PlayerManager.Listener {
                     .map { LiveSource(source.account.liveStreamUrl(channel.streamId, it)) }
                 // Lista M3U (link ou arquivo): versões do canal (FHD, HD, SD...) na ordem de
                 // preferência, cada uma com os cabeçalhos que a lista pediu.
-                is AccountRepository.Source.M3u, is AccountRepository.Source.M3uFile ->
-                    live.sources(channel.streamId).map { LiveSource(it.url, it.headers) }
+                is AccountRepository.Source.M3u, is AccountRepository.Source.M3uFile -> {
+                    val raw = live.sources(channel.streamId).map { LiveSource(it.url, it.headers) }
+                    if (raw.any { NativeEngine.isPlutoUrl(it.url) }) {
+                        withContext(Dispatchers.IO) {
+                            raw.map { src ->
+                                StreamEnhancer.resolvePlutoIfNeeded(src.url, src.headers)
+                                    ?.let { LiveSource(it.url, it.headers) }
+                                    ?: src
+                            }
+                        }
+                    } else {
+                        raw
+                    }
+                }
                 null -> {
                     openLogin()
                     return@launch
@@ -235,17 +251,38 @@ class MainActivity : Activity(), PlayerManager.Listener {
 
     // ---------- Fileira de ações ----------
 
+    private var actionAdapter: CardAdapter? = null
+
     private fun setUpActions() {
+        val proxyLabel = getString(
+            if (container.forceHlsProxy) R.string.action_proxy_on else R.string.action_proxy_auto,
+        )
         val cards = listOf(
             CardItem(ID_REFRESH, getString(R.string.action_refresh), ""),
+            CardItem(ID_PROXY, proxyLabel, ""),
             CardItem(ID_LOGOUT, getString(R.string.action_logout), ""),
         )
-        actionRow.adapter = CardAdapter(cards, compact = true) { card ->
+        val adapter = CardAdapter(cards, compact = true) { card ->
             when (card.id) {
                 ID_REFRESH -> refreshList()
+                ID_PROXY -> toggleHlsProxy()
                 ID_LOGOUT -> logout()
             }
         }
+        actionAdapter = adapter
+        actionRow.adapter = adapter
+    }
+
+    private fun toggleHlsProxy() {
+        val enabled = !container.forceHlsProxy
+        container.forceHlsProxy = enabled
+        val label = getString(if (enabled) R.string.action_proxy_on else R.string.action_proxy_auto)
+        actionAdapter?.update(CardItem(ID_PROXY, label, ""))
+        showStatus(
+            getString(if (enabled) R.string.status_proxy_on else R.string.status_proxy_auto),
+            autoHide = true,
+        )
+        currentChannel?.let(::play)
     }
 
     // ---------- Fileira de categorias ----------
@@ -768,6 +805,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         const val ID_LOGOUT = -2L
         const val ID_FAVORITES = -3L
         const val ID_RECENTS = -4L
+        const val ID_PROXY = -5L
         const val CATEGORY_DEBOUNCE_MS = 200L
         const val BANNER_MS = 3_000L
         const val STATUS_MS = 4_000L

@@ -27,6 +27,10 @@
     <string name="row_channels">Canais</string>
     <string name="action_refresh">Atualizar lista</string>
     <string name="action_refresh_hint">Baixar os canais de novo</string>
+    <string name="action_proxy_auto">Proxy HLS: Auto</string>
+    <string name="action_proxy_on">Proxy HLS: Ligado</string>
+    <string name="status_proxy_auto">Proxy HLS: automático (fallback)</string>
+    <string name="status_proxy_on">Proxy HLS: sempre ativo</string>
     <string name="action_logout">Trocar de lista</string>
     <string name="action_logout_hint">Apaga a conta ou a lista deste aparelho</string>
     <string name="channel_number">Canal %1$d</string>

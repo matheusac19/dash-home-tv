@@ -11,3 +11,5 @@ build/
 *.apk
 *.aab
 *.hprof
+native/dash-engine/target/
+core/engine/src/main/jniLibs/

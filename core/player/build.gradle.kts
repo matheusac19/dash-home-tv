@@ -34,4 +34,5 @@ dependencies {
     api(libs.okhttp)
     implementation(libs.androidx.annotation.experimental) // @OptIn(UnstableApi::class)
     implementation(project(":core:security"))
+    implementation(project(":core:engine"))
 }

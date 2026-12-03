@@ -1,5 +1,6 @@
 package com.dashhome.tv.core.data.live
 
+import com.dashhome.tv.core.engine.NativeEngine
 import com.dashhome.tv.core.sources.m3u.ChannelNames
 import com.dashhome.tv.core.sources.m3u.M3uClient
 import com.dashhome.tv.core.sources.m3u.M3uEntry
@@ -128,14 +129,16 @@ class LiveRepository(
                     val group = entry.group
                     if (group != null) groups += group else uncategorized = true
                     val categoryId = group ?: UNCATEGORIZED_ID
-                    val name = ChannelNames.parse(entry.name)
+                    val decodedName = NativeEngine.decodeHtmlEntities(entry.name)
+                    val name = ChannelNames.parse(decodedName)
                     val id = ChannelNames.stableId(categoryId, name.key)
+                    val epgId = entry.tvgId ?: NativeEngine.matchBrEpgId(name.displayName)
                     channels += ChannelStagingEntity(
                         streamId = id,
                         name = name.displayName,
                         categoryId = categoryId,
                         iconUrl = entry.logo,
-                        epgChannelId = entry.tvgId,
+                        epgChannelId = epgId,
                         number = entry.number,
                         position = read,
                         hasArchive = false,

@@ -1,0 +1,335 @@
+//! Ponte JNI para `com.dashhome.tv.core.engine.NativeEngine`.
+//!
+//! Compilada com `--features jni` (build Android). Todas as funções capturam erros sem dar panic
+//! na fronteira FFI e nunca escrevem URLs, tokens ou cabeçalhos em log.
+
+#![cfg(feature = "jni")]
+
+use jni::objects::{JClass, JString};
+use jni::sys::{jboolean, jint, jlong, jobjectArray, jstring, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+
+use crate::{epg, global_engine, js_deobf, pluto, stream_utils, text};
+
+fn read_jstring(env: &mut JNIEnv, s: JString) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    env.get_string(&s).ok().map(|js| js.into())
+}
+
+fn to_jstring(env: &JNIEnv, val: &str) -> jstring {
+    env.new_string(val)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+// ---------- DNS ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeResolveDns(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString,
+) -> jobjectArray {
+    let Some(host_str) = read_jstring(&mut env, host) else {
+        return std::ptr::null_mut();
+    };
+    let Some(ips) = global_engine().dns.resolve(&host_str) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(str_class) = env.find_class("java/lang/String") else {
+        return std::ptr::null_mut();
+    };
+    let Ok(arr) = env.new_object_array(ips.len() as i32, str_class, JString::default()) else {
+        return std::ptr::null_mut();
+    };
+    for (idx, ip) in ips.iter().enumerate() {
+        if let Ok(js) = env.new_string(ip.to_string()) {
+            let _ = env.set_object_array_element(&arr, idx as i32, js);
+        }
+    }
+    arr.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeSetDnsServers(
+    mut env: JNIEnv,
+    _class: JClass,
+    servers_csv: JString,
+) {
+    let Some(csv) = read_jstring(&mut env, servers_csv) else {
+        return;
+    };
+    let servers: Vec<String> = csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    global_engine().dns.set_servers(servers);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeClearDnsCache(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    global_engine().dns.clear_cache();
+}
+
+// ---------- Proxy HLS ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeStartProxy(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    global_engine().start_proxy().map(|p| p as jint).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeStopProxy(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    global_engine().stop_proxy();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeWrapProxyUrl(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let Some(url_str) = read_jstring(&mut env, url) else {
+        return std::ptr::null_mut();
+    };
+    match global_engine().wrap_proxy_url(&url_str) {
+        Some(wrapped) => to_jstring(&env, &wrapped),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeTrimMemory(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    global_engine().trim_memory();
+}
+
+// ---------- Stream Utils & Pluto TV ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeConvertToM3u8(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let Some(u) = read_jstring(&mut env, url) else {
+        return std::ptr::null_mut();
+    };
+    let converted = stream_utils::convert_to_m3u8(&u);
+    to_jstring(&env, &converted)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeIsPlutoUrl(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jboolean {
+    let Some(u) = read_jstring(&mut env, url) else {
+        return JNI_FALSE;
+    };
+    if pluto::is_pluto_url(&u) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeResolvePlutoSession(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let Some(u) = read_jstring(&mut env, url) else {
+        return std::ptr::null_mut();
+    };
+    match pluto::resolve_pluto_session(&u, &global_engine().dns) {
+        Ok(resolved) => to_jstring(&env, &resolved),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+// ---------- EPG & Texto ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeMatchBrEpgId(
+    mut env: JNIEnv,
+    _class: JClass,
+    channel_name: JString,
+) -> jstring {
+    let Some(name) = read_jstring(&mut env, channel_name) else {
+        return std::ptr::null_mut();
+    };
+    match epg::match_br_epg_id(&name) {
+        Some(id) => to_jstring(&env, id),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeImportXmltv(
+    mut env: JNIEnv,
+    _class: JClass,
+    xml_content: JString,
+    window_start: jlong,
+    window_end: jlong,
+) -> jint {
+    let Some(xml) = read_jstring(&mut env, xml_content) else {
+        return 0;
+    };
+    let count = global_engine().epg.import_xmltv(
+        std::io::Cursor::new(xml),
+        window_start,
+        window_end,
+        None,
+    );
+    count as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeGetNowNext(
+    mut env: JNIEnv,
+    _class: JClass,
+    channel_id: JString,
+    now_epoch: jlong,
+) -> jobjectArray {
+    let Some(ch) = read_jstring(&mut env, channel_id) else {
+        return std::ptr::null_mut();
+    };
+    let nn = global_engine().epg.now_and_next(&ch, now_epoch);
+    let Ok(str_class) = env.find_class("java/lang/String") else {
+        return std::ptr::null_mut();
+    };
+    // Retorna array de 6 strings: [nowTitle, nowDesc, nowStart, nowStop, nextTitle, nextStart]
+    let Ok(arr) = env.new_object_array(6, str_class, JString::default()) else {
+        return std::ptr::null_mut();
+    };
+    let fields: [Option<String>; 6] = [
+        nn.now.as_ref().map(|p| p.title.clone()),
+        nn.now
+            .as_ref()
+            .map(|p| epg::truncate_word_safe(&p.description, 190)),
+        nn.now.as_ref().map(|p| p.start.to_string()),
+        nn.now.as_ref().map(|p| p.stop.to_string()),
+        nn.next.as_ref().map(|p| p.title.clone()),
+        nn.next.as_ref().map(|p| p.start.to_string()),
+    ];
+    for (idx, val) in fields.into_iter().enumerate() {
+        if let Some(s) = val {
+            if let Ok(js) = env.new_string(s) {
+                let _ = env.set_object_array_element(&arr, idx as i32, js);
+            }
+        }
+    }
+    arr.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeDecodeHtmlEntities(
+    mut env: JNIEnv,
+    _class: JClass,
+    input: JString,
+) -> jstring {
+    let Some(s) = read_jstring(&mut env, input) else {
+        return std::ptr::null_mut();
+    };
+    to_jstring(&env, &text::decode_html_entities(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeCleanTitle(
+    mut env: JNIEnv,
+    _class: JClass,
+    input: JString,
+) -> jstring {
+    let Some(s) = read_jstring(&mut env, input) else {
+        return std::ptr::null_mut();
+    };
+    to_jstring(&env, &text::clean_title(&s))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeNaturalCompare(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jint {
+    let a_str = read_jstring(&mut env, a).unwrap_or_default();
+    let b_str = read_jstring(&mut env, b).unwrap_or_default();
+    match text::natural_cmp(&a_str, &b_str) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+// ---------- Cache compactado ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeCachePut(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+    value: JString,
+    ttl_secs: jlong,
+) -> jboolean {
+    let (Some(k), Some(v)) = (read_jstring(&mut env, key), read_jstring(&mut env, value)) else {
+        return JNI_FALSE;
+    };
+    let ok = global_engine()
+        .cache
+        .put(&k, v.as_bytes(), ttl_secs.max(0) as u64);
+    if ok { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeCacheGet(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+) -> jstring {
+    let Some(k) = read_jstring(&mut env, key) else {
+        return std::ptr::null_mut();
+    };
+    match global_engine().cache.get(&k) {
+        Some(bytes) => to_jstring(&env, &String::from_utf8_lossy(&bytes)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+// ---------- Desofuscadores JS ----------
+
+#[no_mangle]
+pub extern "system" fn Java_com_dashhome_tv_core_engine_NativeEngine_nativeDeobfuscateJs(
+    mut env: JNIEnv,
+    _class: JClass,
+    source: JString,
+) -> jstring {
+    let Some(src) = read_jstring(&mut env, source) else {
+        return std::ptr::null_mut();
+    };
+    let out = if js_deobf::detect_packer(&src) {
+        js_deobf::unpack_packer(&src).unwrap_or(src)
+    } else if js_deobf::detect_hunter(&src) {
+        js_deobf::unhunt_hunter(&src).unwrap_or(src)
+    } else {
+        js_deobf::decode_char_codes(&src)
+    };
+    to_jstring(&env, &out)
+}
