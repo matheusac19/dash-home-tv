@@ -493,7 +493,11 @@ class MainActivity : Activity(), PlayerManager.Listener {
         val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
             event.keyCode == KeyEvent.KEYCODE_ENTER ||
             event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-        if (confirm && BuildConfig.DIAGNOSTICS) logConfirmKey(event)
+        if (BuildConfig.DIAGNOSTICS && (confirm || event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+        ) {
+            logKey(event)
+        }
         if (moveBetweenRows(event)) return true
         if (!confirm || !::overlay.isInitialized || overlay.visibility != View.VISIBLE || !channelRow.hasFocus()) {
             return super.dispatchKeyEvent(event)
@@ -557,8 +561,13 @@ class MainActivity : Activity(), PlayerManager.Listener {
         return view?.javaClass?.simpleName ?: "nenhum"
     }
 
-    /** Smoke test: como o OK chegou (repetição, "segurar", painel e fileira com foco). */
-    private fun logConfirmKey(event: KeyEvent) {
+    /** Smoke test: como OK, ↑ e ↓ chegaram (repetição, "segurar", painel e fileira com foco). */
+    private fun logKey(event: KeyEvent) {
+        val name = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "cima"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "baixo"
+            else -> "ok"
+        }
         val ready = ::overlay.isInitialized
         val focus = if (ready) rowName(currentFocus) else "?"
         val action = when (event.action) {
@@ -568,7 +577,7 @@ class MainActivity : Activity(), PlayerManager.Listener {
         }
         Log.i(
             TAG,
-            "tecla_ok acao=$action repeticao=${event.repeatCount} longa=${event.isLongPress} " +
+            "tecla_$name acao=$action repeticao=${event.repeatCount} longa=${event.isLongPress} " +
                 "painel=${ready && overlay.visibility == View.VISIBLE} foco=$focus",
         )
     }

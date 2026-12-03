@@ -215,26 +215,34 @@ else
   annotate warning "Smoke: Home" "$ui_check"
 fi
 ui_status=0
+mark() { adb shell log -t DashSmoke "marco: $1" > /dev/null 2>&1 || true; }
+mark "antes da tecla baixo"
 adb shell input keyevent KEYCODE_DPAD_DOWN
 sleep 1
 focus_after_down="?"
+mark "antes do dump"
 if ui_dump "$OUT/ui-favorito.xml"; then
   focus_after_down=$(python3 ci/ui_check.py "$OUT/ui-favorito.xml" 2>&1 | grep "^Foco:" | sed 's/^Foco: //')
 fi
+mark "antes do OK segurado"
 adb shell input keyevent --longpress KEYCODE_DPAD_CENTER
 sleep 3
 adb exec-out screencap -p > "$OUT/tela-favorito.png" 2>/dev/null || true
-favorite_line=$(adb logcat -d | grep -o "favorito canal=.*" | tail -1)
-# Como o OK chegou ao app (só nas builds de medição): repetição, "segurar", painel e foco.
-confirm_keys=$(adb logcat -d | grep -o "tecla_ok .*\|foco de=.*\|fileira tecla=.*" | tail -8)
-# Pilha de chamadas de quem levou o foco para as ações (o app registra só nesse caso).
-focus_stack=$(adb logcat -d | grep -A 14 "foco de=categorias para=acoes\|foco de=canais para=acoes" | grep -o "at .*" | head -14)
+adb logcat -d > "$OUT/logcat-favorito.txt" 2>&1
+favorite_line=$(grep -o "favorito canal=.*" "$OUT/logcat-favorito.txt" | tail -1)
+# Ordem dos eventos (só nas builds de medição): marcos do smoke, teclas ↑/↓/OK, trocas de foco.
+confirm_keys=$(grep "marco: \|tecla_\|foco de=\|fileira tecla=" "$OUT/logcat-favorito.txt" |
+  sed -E 's/^[0-9-]+ ([0-9:.]+) .*(marco: |tecla_|foco de=|fileira tecla=)/\1 \2/' | tail -16)
+# Pilha de chamadas de quem levou o foco para as ações (o app registra só nesse caso), sem as
+# linhas repetidas de ViewGroup.requestFocus.
+focus_stack=$(grep -A 60 "foco de=categorias para=acoes\|foco de=canais para=acoes" "$OUT/logcat-favorito.txt" |
+  grep -o "at .*" | grep -v "ViewGroup.requestFocus\|ViewGroup.onRequestFocusInDescendants" | head -30)
 if echo "$favorite_line" | grep -q "agora=true"; then
   favorite_check="Segurar OK num canal marcou favorito ($favorite_line)."
 else
   favorite_check="Segurar OK não marcou favorito (sem a linha 'favorito canal=... agora=true' no log).
 Foco depois de ↓: $focus_after_down
-Foco e teclas OK no app:
+Ordem dos eventos (hora, evento):
 ${confirm_keys:-(nenhuma)}
 Quem levou o foco às ações:
 ${focus_stack:-(sem registro)}"
